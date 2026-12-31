@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.core.app.ApplicationProvider
 import java.io.StringReader
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -87,12 +86,22 @@ class IconsTest {
 
     @Test
     @Config(sdk = [34])
+    fun everySingleColorIconHasTheSameCutCorner() {
+        for (icon in listOf(grayIcon(adaptive(symbol = false), 100), grayIcon(ColorDrawable(Color.RED), 100))) {
+            assertTrue(Color.alpha(icon.pixel(2, 2)) > 0)
+            assertTrue(Color.alpha(icon.pixel(97, 2)) > 0)
+            assertEquals(0, Color.alpha(icon.pixel(97, 97)))
+        }
+    }
+
+    @Test
+    @Config(sdk = [34])
     fun symbolsStandOutFromTheirPlate() {
         val icon = symbolIcon(adaptive(symbol = true), 100)!!
         assertTrue(icon.tinted)
         assertEquals(255, Color.alpha(icon.pixel(50, 50)))
         assertTrue(Color.alpha(icon.pixel(15, 50)) in 1..60)
-        assertFalse(Color.alpha(icon.pixel(0, 0)) == 255)
+        assertEquals(0, Color.alpha(icon.pixel(98, 98)))
         assertNull(symbolIcon(adaptive(symbol = false), 100))
         assertNull(symbolIcon(ColorDrawable(Color.RED), 100))
     }

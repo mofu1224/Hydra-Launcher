@@ -123,7 +123,17 @@ fun grayIcon(drawable: Drawable, size: Int): AppIcon {
     }
     val gray = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
     val bitmap = createBitmap(size, size)
-    Canvas(bitmap).drawBitmap(colored, 0f, 0f, gray)
+    val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(150, 128, 128, 128)
+        style = Paint.Style.STROKE
+        strokeWidth = size / 28f
+    }
+    Canvas(bitmap).apply {
+        drawBitmap(colored, 0f, 0f, gray)
+        // Without an edge, a black icon would lose its plate on the dark page, and a white one on the light page.
+        clipPath(plate(size))
+        drawPath(plate(size), outline)
+    }
     return AppIcon(bitmap.asImageBitmap())
 }
 /** An installed icon pack: an app whose appfilter.xml names a drawable for each app it covers. */

@@ -95,6 +95,8 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
 
     fun openAlarms() = open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
 
+    fun openBattery() = open(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
+
     fun openCalendar() = open(
         Intent(
             Intent.ACTION_VIEW,

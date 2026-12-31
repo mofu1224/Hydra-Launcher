@@ -14,7 +14,10 @@ data class GridFit(
     val scrolls: Boolean,
     /** Cells are too small to hit reliably, so a tap should enlarge rather than launch. */
     val overview: Boolean = false,
-)
+) {
+    /** The height [count] apps take up. */
+    fun height(count: Int) = ceil(count / columns.toFloat()) * cellHeight
+}
 
 private const val MAX_ICON = 56f
 private const val MIN_LABELLED_WIDTH = 68f
@@ -75,6 +78,10 @@ const val HOME_GAP = 8f
 /** Space the pinned apps and widgets take above the app field, in dp. */
 data class TopFit(val pinLabels: Boolean, val widgetHeight: Float) {
     val pinRow get() = if (pinLabels) PIN_ROW else COMPACT_PIN_ROW
+
+    fun height(pinned: Int, hasWidgets: Boolean) =
+        (if (pinned > 0) ceil(pinned / PIN_COLUMNS.toFloat()) * pinRow + HOME_GAP else 0f) +
+            (if (hasWidgets) widgetHeight + HOME_GAP else 0f)
 }
 
 /**
@@ -90,10 +97,7 @@ fun fitTop(
     minWidgetHeight: Float,
     fits: (height: Float, allowOverview: Boolean) -> Boolean,
 ): TopFit {
-    val pinRows = ceil(pinned / PIN_COLUMNS.toFloat())
-    fun rest(top: TopFit) = available -
-        (if (pinned > 0) pinRows * top.pinRow + HOME_GAP else 0f) -
-        (if (widgetHeight != null) top.widgetHeight + HOME_GAP else 0f)
+    fun rest(top: TopFit) = available - top.height(pinned, widgetHeight != null)
 
     val chosen = widgetHeight ?: 0f
     val shortest = min(chosen, minWidgetHeight)

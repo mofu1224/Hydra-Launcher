@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -34,6 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.ceil
@@ -63,7 +66,8 @@ internal val LABEL_LINE = 16.sp
 private val MIN_MARKER = 18.dp
 private val MIN_DOT_SLOT = 8.dp
 internal val RAIL_WIDTH = 28.dp
-private val MIN_LETTER_SLOT = 13.dp
+internal val RAIL_SLOT = 24.dp
+private val MIN_LETTER_SLOT = 12.dp
 
 @Composable
 fun AppCell(
@@ -84,7 +88,7 @@ fun AppCell(
         derivedStateOf { app.shortcut == null && (app.component.packageName to app.user) in NotificationDots.apps }
     }
     val notifiedText = stringResource(R.string.has_notification)
-    val firstMark = Modifier.background(palette.soft, ControlShape).border(1.dp, palette.muted, ControlShape)
+    val firstMark = Modifier.background(palette.soft.copy(alpha = 0.6f)).brackets(palette.text, 12.dp, 2.dp)
     Column(
         modifier
             .then(if (first) firstMark else Modifier)
@@ -108,25 +112,26 @@ fun AppCell(
     ) {
         Box(Modifier.size(iconSize)) {
             if (app.icon == null) {
-                Spacer(Modifier.fillMaxSize().background(palette.soft, SheetShape))
+                Spacer(Modifier.fillMaxSize().background(palette.soft, BarShape))
             } else {
                 AppImage(app.icon, Modifier.fillMaxSize())
             }
             if (notified) {
                 Spacer(
-                    Modifier.align(Alignment.TopEnd).size((iconSize * 0.3f).coerceIn(8.dp, 14.dp))
-                        .background(palette.page, CircleShape).padding(2.dp)
-                        .background(palette.text, CircleShape),
+                    Modifier.align(Alignment.TopEnd).size((iconSize * 0.34f).coerceIn(9.dp, 16.dp))
+                        .background(palette.accent, DiamondShape).border(1.5.dp, palette.onAccent, DiamondShape),
                 )
             }
             if (initial != null) {
                 Label(
                     initial,
                     Modifier.align(Alignment.TopStart).offset((-4).dp, (-3).dp)
-                        .background(palette.page, ControlShape).padding(horizontal = 2.dp)
+                        .background(palette.text, TagShape).padding(horizontal = 2.5.dp)
                         .clearAndSetSemantics { },
                     size = with(LocalDensity.current) { (iconSize * 0.3f).coerceIn(7.dp, 9.dp).toSp() },
+                    color = palette.page,
                     weight = FontWeight.Bold,
+                    font = TechFont,
                 )
             }
         }
@@ -144,6 +149,7 @@ fun AppCell(
 /**
  * Shows [apps] at the largest size that fits the space, gathered at the bottom within thumb reach.
  * [markFirst] points out the app the keyboard's search key opens.
+ * [watermark] names the section on show, in large letters behind the apps.
  * With [allowOverview], a crowded field shrinks instead of scrolling and taps go to [onEnlarge].
  */
 @Composable
@@ -152,6 +158,7 @@ fun AppField(
     filter: String,
     allowOverview: Boolean,
     markFirst: Boolean,
+    watermark: String?,
     onEnlarge: (AppEntry) -> Unit,
     onLaunch: (AppEntry) -> Unit,
     onMenu: (AppEntry) -> Unit,
@@ -164,6 +171,17 @@ fun AppField(
     }
     // Rounding up would push the last row out of a grid that can't scroll.
     val cellHeight = with(density) { fit.cellHeight.dp.toPx().toInt().toDp() }
+    if (watermark != null) {
+        val size = with(density) { min(maxHeight * 0.6f, 220.dp).toSp() }
+        Label(
+            watermark,
+            Modifier.align(Alignment.TopStart).clearAndSetSemantics { },
+            size = size,
+            color = LocalPalette.current.text.copy(alpha = 0.07f),
+            weight = FontWeight.Bold,
+            font = TechFont,
+        )
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(fit.columns),
         state = remember(filter) { LazyGridState() },
@@ -195,13 +213,20 @@ fun IndexRail(sections: List<String>, selected: String?, onSelect: (String?) -> 
     val select by rememberUpdatedState(onSelect)
     BoxWithConstraints(Modifier.width(RAIL_WIDTH).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
         if (sections.isEmpty()) return@BoxWithConstraints
-        val slot = (maxHeight / sections.size).coerceAtMost(24.dp)
+        val slot = (maxHeight / sections.size).coerceAtMost(RAIL_SLOT)
         // Where letters would be too small to read, only every nth is written and dots stand in for the rest.
         val step = ceil(MIN_LETTER_SLOT / slot).toInt().coerceAtLeast(1)
-        val textSize = with(LocalDensity.current) { (slot * step * 0.66f).coerceAtMost(12.dp).toSp() }
+        val textSize = with(LocalDensity.current) { (slot * step * 0.7f).coerceAtMost(12.dp).toSp() }
         val activeSize = with(LocalDensity.current) { 12.dp.toSp() }
         Column(
-            Modifier.pointerInput(sections) {
+            Modifier.drawBehind {
+                // A ruler along the index, with a notch for every section.
+                val notch = size.height / sections.size
+                repeat(sections.size) { index ->
+                    drawRect(palette.line, Offset(0f, (index + 0.5f) * notch), Size(4.dp.toPx(), 1.dp.toPx()))
+                }
+                drawRect(palette.line, Offset.Zero, Size(1.dp.toPx(), size.height))
+            }.pointerInput(sections) {
                 fun sectionAt(y: Float) =
                     sections[(y / size.height * sections.size).toInt().coerceIn(sections.indices)]
 
@@ -248,15 +273,16 @@ fun IndexRail(sections: List<String>, selected: String?, onSelect: (String?) -> 
                     if (active) {
                         Spacer(
                             Modifier.fillMaxWidth().requiredHeight(slot.coerceAtLeast(MIN_MARKER))
-                                .background(palette.text, ControlShape),
+                                .background(palette.accent, TagShape).border(1.dp, palette.onAccent, TagShape),
                         )
                     }
                     Label(
                         if (index % step == 0 || active) name else if (slot >= MIN_DOT_SLOT) "·" else "",
                         Modifier.wrapContentHeight(unbounded = true),
                         size = if (active) activeSize else textSize,
-                        color = if (active) palette.page else palette.muted,
-                        weight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (active) palette.onAccent else palette.muted,
+                        weight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        font = TechFont,
                     )
                 }
             }

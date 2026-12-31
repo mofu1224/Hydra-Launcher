@@ -71,4 +71,7 @@
     <string name="settings_loaded">設定を読み込みました</string>
     <string name="error_settings_save">ファイルを保存できませんでした</string>
     <string name="error_settings_load">Hydraの設定として読み込めないファイルです</string>
+    <string name="apps">アプリ</string>
+    <string name="search_results">検索結果</string>
+    <string name="open_battery">電池の使用状況を開く</string>
 </resources>

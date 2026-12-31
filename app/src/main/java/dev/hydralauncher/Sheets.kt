@@ -2,6 +2,12 @@ package dev.hydralauncher
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.pm.LauncherApps
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -357,13 +365,19 @@ private fun <T> Choice(title: String, options: List<Pair<T, Int>>, selected: T, 
             val active = option == selected
             Box(
                 Modifier.height(42.dp)
-                    .background(if (active) palette.soft else palette.surface, ControlShape)
-                    .border(1.dp, if (active) palette.text else palette.line, ControlShape)
+                    .background(if (active) palette.accent else palette.surface, ControlShape)
+                    .border(1.dp, if (active) palette.onAccent else palette.line, ControlShape)
                     .interactive(press)
                     .selectable(active, press, null, role = Role.RadioButton) { onSelect(option) }
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
-            ) { Label(stringResource(name)) }
+            ) {
+                Label(
+                    stringResource(name),
+                    color = if (active) palette.onAccent else palette.text,
+                    weight = if (active) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
         }
     }
 }
@@ -372,6 +386,7 @@ private fun <T> Choice(title: String, options: List<Pair<T, Int>>, selected: T, 
 private fun SheetFrame(title: String, onClose: () -> Unit, icon: AppIcon? = null, content: LazyListScope.() -> Unit) {
     val palette = LocalPalette.current
     val close by rememberUpdatedState(onClose)
+    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(
             Modifier.fillMaxSize()
@@ -380,27 +395,38 @@ private fun SheetFrame(title: String, onClose: () -> Unit, icon: AppIcon? = null
                 .padding(16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            Column(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .background(palette.surface, SheetShape)
-                    .border(1.dp, palette.line, SheetShape),
+            AnimatedVisibility(
+                shown,
+                enter = fadeIn(tween(140)) + slideInVertically(tween(180, easing = LinearOutSlowInEasing)) { it / 8 },
             ) {
-                Row(
-                    Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .background(palette.surface, SheetShape)
+                        .border(1.dp, palette.line, SheetShape),
                 ) {
-                    if (icon != null) {
-                        AppImage(icon, Modifier.size(32.dp))
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    Label(title, Modifier.weight(1f).semantics { heading() }, size = 16.sp, weight = FontWeight.Bold)
-                    IconButton(R.drawable.ic_close, stringResource(R.string.close), onClose)
+                    OnDock { SheetTitle(title, icon, palette.dock, onClose) }
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 640.dp), content = content)
                 }
-                Divider()
-                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 520.dp), content = content)
             }
         }
+    }
+}
+
+@Composable
+private fun SheetTitle(title: String, icon: AppIcon?, background: Color, onClose: () -> Unit) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).background(background).padding(end = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(6.dp).fillMaxHeight().background(palette.accent))
+        Spacer(Modifier.width(12.dp))
+        if (icon != null) AppImage(icon, Modifier.size(32.dp)) else TitleMark(16.sp, palette.accent)
+        Spacer(Modifier.width(10.dp))
+        Label(title, Modifier.weight(1f).semantics { heading() }, size = 16.sp, weight = FontWeight.Bold)
+        Spacer(Modifier.padding(horizontal = 8.dp).size(width = 36.dp, height = 10.dp).hatch(palette.soft))
+        IconButton(R.drawable.ic_close, stringResource(R.string.close), onClose)
     }
 }
 
@@ -411,7 +437,10 @@ private fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(L
 private fun SectionTitle(text: String, detail: String? = null) = Column(
     Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
 ) {
-    Label(text, Modifier.semantics { heading() }, weight = FontWeight.Bold)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        TitleMark()
+        Label(text, Modifier.semantics { heading() }, weight = FontWeight.Bold)
+    }
     if (detail != null) Label(detail, size = 12.sp, color = LocalPalette.current.muted)
 }
 

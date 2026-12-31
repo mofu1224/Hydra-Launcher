@@ -147,23 +147,28 @@ fun HomeScreen(
         }
     }
     val apps: @Composable (Modifier) -> Unit = { modifier ->
+        val frequent = viewModel.frequent.takeIf {
+            it.isNotEmpty() && searching && viewModel.query.isEmpty() && viewModel.section == null
+        }
+        val field = frequent ?: viewModel.field
         FieldTitle(
             title = when {
+                frequent != null -> stringResource(R.string.frequent_apps)
                 viewModel.query.isNotBlank() -> stringResource(R.string.search_results)
                 else -> viewModel.section ?: stringResource(R.string.apps)
             },
-            count = viewModel.field.size,
+            count = field.size,
         )
         Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (viewModel.loaded && viewModel.field.isEmpty() && searching) {
+            if (viewModel.loaded && field.isEmpty() && searching) {
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     Label(stringResource(R.string.no_apps_found), color = LocalPalette.current.muted)
                 }
             } else {
                 AppField(
-                    apps = viewModel.field,
+                    apps = field,
                     filter = viewModel.section ?: viewModel.query,
-                    allowOverview = viewModel.section == null && viewModel.query.isEmpty(),
+                    allowOverview = frequent == null && viewModel.section == null && viewModel.query.isEmpty(),
                     markFirst = viewModel.query.isNotBlank(),
                     watermark = viewModel.section,
                     onEnlarge = { viewModel.showSection(it.section) },

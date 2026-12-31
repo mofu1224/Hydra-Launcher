@@ -31,6 +31,8 @@ sealed interface Sheet {
     data object IconPicker : Sheet
 }
 
+private const val MAX_FREQUENT = 10
+
 fun cleanName(name: String) = name.replace(Regex("\\s+"), " ").trim()
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -46,8 +48,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (names.isEmpty()) found else found?.map { app -> names[app.key]?.let(app::named) ?: app }?.sortedWith(appOrder())
     }
 
-    /** Taken when a search starts, so results don't shuffle under the finger that opens one. */
-    private var usage by mutableStateOf(emptyMap<String, Float>())
+    /** Taken on the way home and when a search starts, so apps don't shuffle under the finger that opens one. */
+    private var usage by mutableStateOf(store.usage)
 
     var query by mutableStateOf("")
         private set
@@ -87,6 +89,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             chosen != null -> visible.filter { it.section == chosen }
             else -> unpinned
         }
+    }
+
+    /** What to offer before anything is typed: the apps opened most, pinned or not. */
+    val frequent by derivedStateOf {
+        visible.filter { it.key in usage }.sortedByDescending { usage[it.key] }.take(MAX_FREQUENT)
     }
 
     init {
@@ -135,6 +142,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         query = ""
         section = null
         sheet = null
+        usage = store.usage
         resets++
     }
 

@@ -169,7 +169,9 @@ fun AppField(
     val density = LocalDensity.current
     val labelHeight = with(density) { LABEL_LINE.toDp() }
     val fit = remember(apps.size, maxWidth, maxHeight, labelHeight, allowOverview) {
-        fitGrid(apps.size, maxWidth.value, maxHeight.value, labelHeight.value, allowOverview)
+        val natural = fitGrid(apps.size, maxWidth.value, maxHeight.value, labelHeight.value, allowOverview)
+        // The index can be taller than the apps; spreading them avoids a hole under the title.
+        if (allowOverview && natural.showLabels) natural.spread(apps.size, maxHeight.value) else natural
     }
     // Rounding up would push the last row out of a grid that can't scroll.
     val cellHeight = with(density) { fit.cellHeight.dp.toPx().toInt().toDp() }

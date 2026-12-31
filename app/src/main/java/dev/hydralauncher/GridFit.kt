@@ -17,7 +17,16 @@ data class GridFit(
 ) {
     /** The height [count] apps take up. */
     fun height(count: Int) = ceil(count / columns.toFloat()) * cellHeight
+
+    /** Moves the rows of [count] apps apart to use up [height], as long as they still read as one group. */
+    fun spread(count: Int, height: Float): GridFit =
+        if (scrolls || count == 0) this
+        else copy(cellHeight = (height * columns / count.roundUpTo(columns)).coerceIn(cellHeight, cellHeight * MAX_SPREAD))
 }
+
+private fun Int.roundUpTo(step: Int) = (this + step - 1) / step * step
+
+private const val MAX_SPREAD = 1.3f
 
 private const val MAX_ICON = 56f
 private const val MIN_LABELLED_WIDTH = 68f

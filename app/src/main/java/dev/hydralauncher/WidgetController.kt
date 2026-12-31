@@ -100,9 +100,10 @@ class WidgetController(private val activity: ComponentActivity, private val view
     }
 
     private fun AppWidgetProviderInfo.setupIsOptional(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
         val optional = AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL or
             AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && widgetFeatures and optional == optional
+        return widgetFeatures and optional == optional
     }
 
     private fun finish(id: Int) {

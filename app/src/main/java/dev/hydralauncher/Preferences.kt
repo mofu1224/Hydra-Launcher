@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 
 const val MAX_PINNED = 10
 const val MAX_WIDGETS = 2
@@ -58,7 +59,7 @@ class PreferenceStore(context: Context) {
 
     fun recordLaunch(key: String) {
         usage = fadeUsage(usage, key)
-        usageFile.edit().putString("scores", usage.mapValues { it.value.toString() }.toLines()).apply()
+        usageFile.edit { putString("scores", usage.mapValues { it.value.toString() }.toLines()) }
     }
 
     private fun lines(name: String) = file.getString(name, null)?.split("\n")?.filter(String::isNotEmpty)

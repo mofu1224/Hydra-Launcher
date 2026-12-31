@@ -80,4 +80,6 @@
     <string name="unpinned">Unpinned “%1$s”</string>
     <string name="app_hidden">“%1$s” is hidden</string>
     <string name="new_app">New</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
 </resources>

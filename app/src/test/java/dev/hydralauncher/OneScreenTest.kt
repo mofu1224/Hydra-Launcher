@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.Notification
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -42,6 +43,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -566,6 +568,23 @@ class OneScreenTest {
             assertTrue("$name is square", from.width() > 0 && abs(from.width() - from.height()) <= 1)
             assertTrue(Launches.options != null)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "ja-w411dp-h850dp-xhdpi")
+    fun aSumInTheSearchBoxIsWorkedOut() {
+        open(apps = 60, pins = 5, widgets = 0, dark = true)
+        compose.onNode(hasSetTextAction()).performTextInput("2980*3-10%")
+        compose.waitForIdle()
+        save("sum")
+        compose.onNodeWithText("8046").performClick()
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        assertEquals("8046", clipboard.primaryClip!!.getItemAt(0).text)
+        compose.onNodeWithText("該当するアプリはありません").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextReplacement("1+1")
+        compose.onNode(hasSetTextAction()).performImeAction()
+        assertEquals("The search key copies too", "2", clipboard.primaryClip!!.getItemAt(0).text)
+        assertEquals(null, shadowOf(app).nextStartedActivity)
     }
 
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */

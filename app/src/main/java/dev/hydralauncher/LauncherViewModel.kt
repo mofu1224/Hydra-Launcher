@@ -104,6 +104,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** The result, if a sum was typed into the search box. */
+    val sum by derivedStateOf { calculate(query) }
+
     /** What to offer before anything is typed: the apps opened most, pinned or not. */
     val frequent by derivedStateOf {
         visible.filter { it.key in usage }.sortedByDescending { usage[it.key] }.take(MAX_FREQUENT)

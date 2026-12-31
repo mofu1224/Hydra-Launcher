@@ -44,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -55,6 +57,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -93,6 +96,8 @@ fun HomeScreen(
     isDefaultHome: Boolean,
 ) {
     val focus = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(viewModel.resets) { focus.clearFocus() }
 
     val launch = { app: AppEntry -> if (actions.launch(app)) viewModel.recordLaunch(app) }
@@ -176,6 +181,7 @@ fun HomeScreen(
     }
     val searchBar: @Composable () -> Unit = {
         SearchBar(
+            focus = searchFocus,
             query = viewModel.query,
             section = viewModel.section,
             onQueryChange = viewModel::search,
@@ -193,6 +199,14 @@ fun HomeScreen(
 
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
     val frame = Modifier.fillMaxSize()
+        .verticalSwipes(
+            onUp = {
+                searchFocus.requestFocus()
+                // The search box can still have focus from before, with the keyboard closed.
+                keyboard?.show()
+            },
+            onDown = { if (searching || viewModel.isFiltering) viewModel.reset() else actions.openNotifications() },
+        )
         .windowInsetsPadding(insets).padding(horizontal = 16.dp, vertical = 8.dp)
     Terrain(Modifier.fillMaxSize().background(LocalPalette.current.page))
     if (landscape) {
@@ -202,8 +216,9 @@ fun HomeScreen(
                 BoxWithConstraints(Modifier.weight(1f)) {
                     // The app field has its own column here, so only this content has to fit.
                     val fit = fitAbove(maxHeight.value + HOME_GAP) { height, _ -> height >= 0f }
+                    val scroll = rememberScrollState()
                     Column(
-                        Modifier.verticalScroll(rememberScrollState()),
+                        Modifier.verticalScroll(scroll, enabled = scroll.maxValue > 0),
                         verticalArrangement = Arrangement.spacedBy(HOME_GAP.dp),
                     ) { if (!searching) favourites(fit) }
                 }
@@ -405,6 +420,7 @@ private fun SlabAction(text: String, onClick: () -> Unit) {
 }
 @Composable
 private fun SearchBar(
+    focus: FocusRequester,
     query: String,
     section: String?,
     onQueryChange: (String) -> Unit,
@@ -440,7 +456,7 @@ private fun SearchBar(
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = hint },
+            modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = hint },
             singleLine = true,
             textStyle = TextStyle(color = palette.text, fontSize = 15.sp),
             cursorBrush = SolidColor(palette.text),

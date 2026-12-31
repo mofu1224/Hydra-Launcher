@@ -11,6 +11,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -78,6 +80,9 @@ fun HydraTheme(palette: Palette, content: @Composable () -> Unit) {
     val base = LocalViewConfiguration.current
     CompositionLocalProvider(
         LocalPalette provides palette,
+        LocalTextSelectionColors provides remember(palette) {
+            TextSelectionColors(handleColor = palette.text, backgroundColor = palette.muted.copy(alpha = 0.35f))
+        },
         LocalViewConfiguration provides remember(base) { ExactTargets(base) },
         content = content,
     )

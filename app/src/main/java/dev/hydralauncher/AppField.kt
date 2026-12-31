@@ -77,6 +77,7 @@ fun AppCell(
     @StringRes clickLabel: Int = R.string.open,
     initial: String? = null,
     first: Boolean = false,
+    lifted: Boolean = false,
 ) {
     val press = remember { MutableInteractionSource() }
     val palette = LocalPalette.current
@@ -88,7 +89,8 @@ fun AppCell(
     Column(
         modifier
             .then(if (first) firstMark else Modifier)
-            .interactive(press)
+            // A dragged app floats over its neighbours, where the pressed tint would cover them.
+            .then(if (lifted) Modifier else Modifier.interactive(press))
             .combinedClickable(
                 interactionSource = press,
                 indication = null,

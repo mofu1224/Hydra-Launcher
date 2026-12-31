@@ -285,6 +285,7 @@ private fun PinnedApps(
                                 onLaunch = onLaunch,
                                 onMenu = onMenu,
                                 modifier = Modifier.weight(1f).height(fit.pinRow.dp).then(lift),
+                                lifted = held != null,
                             )
                         }
                     }

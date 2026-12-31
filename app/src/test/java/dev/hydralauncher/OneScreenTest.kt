@@ -16,6 +16,8 @@ import android.content.pm.PackageInfo
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
 import androidx.compose.ui.geometry.Offset
@@ -49,6 +51,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.lang.reflect.Proxy
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -551,6 +554,20 @@ class OneScreenTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [Launches::class])
+    fun anAppOpensOutOfItsIcon() {
+        open(apps = 30, pins = 5, widgets = 0)
+        for (name in listOf("Maps", "Camera")) {
+            val cell = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+            compose.onNodeWithText(name).performClick()
+            val from = Launches.from!!
+            assertTrue("$name: $from in $cell", from.left >= cell.left && from.right <= cell.right && from.top >= cell.top && from.bottom < cell.bottom)
+            assertTrue("$name is square", from.width() > 0 && abs(from.width() - from.height()) <= 1)
+            assertTrue(Launches.options != null)
+        }
+    }
+
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [PinnedShortcuts::class])
@@ -578,6 +595,21 @@ class OneScreenTest {
         compose.onNodeWithText("端末に合わせる").performClick()
         compose.waitForIdle()
         assertEquals(false, app.getSharedPreferences("home", Context.MODE_PRIVATE).contains("dark"))
+    }
+}
+
+/** Remembers how the last app was opened. */
+@Implements(LauncherApps::class)
+class Launches : ShadowLauncherApps() {
+    @Implementation
+    fun startMainActivity(component: ComponentName, user: UserHandle, sourceBounds: Rect?, opts: Bundle?) {
+        from = sourceBounds
+        options = opts
+    }
+
+    companion object {
+        var from: Rect? = null
+        var options: Bundle? = null
     }
 }
 

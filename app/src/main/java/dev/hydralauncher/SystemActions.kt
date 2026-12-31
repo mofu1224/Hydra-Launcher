@@ -1,6 +1,8 @@
 package dev.hydralauncher
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.ActivityOptions
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -10,7 +12,9 @@ import android.content.pm.LauncherApps
 import android.content.pm.LauncherApps.ShortcutQuery
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
@@ -23,12 +27,19 @@ class AppShortcut(val info: ShortcutInfo, val label: String, val icon: AppIcon?)
 class SystemActions(private val context: Context, private val onError: (Int) -> Unit) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
 
-    fun launch(app: AppEntry) = attempt(R.string.error_launch) {
+    /** [from] is the icon's place in the window; the app opens out of it. */
+    fun launch(app: AppEntry, from: Rect? = null) = attempt(R.string.error_launch) {
+        val opening = from?.let(::openingFrom)
         if (app.shortcut != null) {
-            launcherApps.startShortcut(app.shortcut, null, null)
+            launcherApps.startShortcut(app.shortcut, from, opening)
         } else {
-            launcherApps.startMainActivity(app.component, app.user, null, null)
+            launcherApps.startMainActivity(app.component, app.user, from, opening)
         }
+    }
+
+    private fun openingFrom(place: Rect): Bundle? {
+        val window = (context as? Activity)?.window?.decorView ?: return null
+        return ActivityOptions.makeClipRevealAnimation(window, place.left, place.top, place.width(), place.height()).toBundle()
     }
 
     fun showAppInfo(app: AppEntry) = attempt(R.string.error_launch) {

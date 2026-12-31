@@ -146,11 +146,14 @@ class AppCatalog(private val context: Context) {
         }
         if (!restyled) onResult(found.map { it.entry })
         val complete = coroutineScope {
-            found.map { (entry, icon) ->
-                async(Dispatchers.IO) { entry.copy(icon = entry.icon ?: loadIcon(entry.key, icon)) }
-            }.awaitAll()
+            // Icons of one app can share what they are drawn from, and drawing that on two threads at once garbles it.
+            found.groupBy { it.entry.component.packageName }.values.map { sameApp ->
+                async(Dispatchers.IO) {
+                    sameApp.map { (entry, icon) -> entry.key to (entry.icon ?: loadIcon(entry.key, icon)) }
+                }
+            }.awaitAll().flatten().toMap()
         }
-        onResult(complete)
+        onResult(found.map { (entry, _) -> entry.copy(icon = complete[entry.key]) })
     }
 
     private data class Found(val entry: AppEntry, val icon: (size: Int, density: Int) -> AppIcon)

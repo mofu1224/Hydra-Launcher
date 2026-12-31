@@ -19,6 +19,7 @@ import android.graphics.Canvas
 import android.os.Process
 import android.os.UserHandle
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -533,6 +534,21 @@ class OneScreenTest {
         assertFalse("Old", isNew(installed = 10 * day, since = day, now = 14 * day))
         assertFalse("Older than Hydra", isNew(installed = day, since = day, now = 2 * day))
         assertFalse("The clock was set back", isNew(installed = 10 * day, since = day, now = 9 * day))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun iconsOfTheSameAppAllComeOutTheSame() {
+        open(apps = 200, pins = 0, widgets = 0)
+        val icons = { withViewModel { model -> model.visible.map { it.icon?.image?.asAndroidBitmap() } } }
+        compose.waitUntil(20_000) { null !in icons() }
+        // Drawing happens on several threads, so a clash only shows now and then.
+        repeat(10) { round ->
+            val before = icons()
+            withViewModel { it.setIcons(if (round % 2 == 0) IconStyle.Monochrome else IconStyle.Original) }
+            compose.waitUntil(20_000) { icons().zip(before).none { (now, then) -> now === then } }
+            assertEquals("Round $round", 0, icons().count { !it!!.sameAs(icons().first()) })
+        }
     }
 
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */

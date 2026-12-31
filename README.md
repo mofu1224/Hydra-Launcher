@@ -6,7 +6,22 @@ description: ホーム画面のページもアプリ一覧の別画面もない�
 
 # Hydra Launcher
 
-時計、ウィジェット、よく使うアプリ、すべてのアプリ、検索を1つの画面にまとめたAndroid用ホームアプリです。左右にめくるページ、アプリドロワー、フォルダはありません。Android 8.0以降で動作します。
+時計、ウィジェット、よく使うアプリ、すべてのアプリ、検索を1つの画面にまとめたAndroid用ホームアプリです。左右にめくるページ、アプリドロワー、フォルダはありません。Android 8.0以降に対応します。
+
+<p>
+  <img src="docs/images/home-light.png" width="240" alt="明るいテーマのホーム画面。時計、ピン留め、すべてのアプリ、検索欄が1画面に並ぶ">
+  <img src="docs/images/home-dark.png" width="240" alt="暗いテーマのホーム画面">
+  <img src="docs/images/search.png" width="240" alt="検索中の画面。該当するアプリが大きく表示される">
+</p>
+
+## インストール
+
+1. [Releases](https://github.com/mofu1224/Hydra-Launcher/releases/latest)から `Hydra-Launcher-v<版>.apk` をダウンロードして開きます。「提供元不明のアプリ」の確認が出たら、ダウンロードに使ったアプリからのインストールを許可します。
+2. Hydraを起動して **既定のホームに設定** を押し、一覧からHydraを選びます。元のホームに戻すときも、同じ画面で選び直します。
+
+新しい版は、そのまま上書きでインストールできます。自分でビルドした版とは署名が違うため、入れ替えるときは一度アンインストールが必要です。先に「設定をファイルに保存」を使うと、設定を引き継げます。
+
+動作確認はAndroid 16と17のエミュレーターで行っています。実機やほかのバージョンで問題があれば、[Issues](https://github.com/mofu1224/Hydra-Launcher/issues)で知らせてください。
 
 ## 画面の見かた
 
@@ -71,20 +86,17 @@ JDK 17以降とAndroid SDK 36が必要です。`JAVA_HOME` と `ANDROID_HOME` �
 
 `:app:testDebugUnitTest` は、小さい画面・横向き・タブレット・文字サイズ2倍などで実際の画面を描画し、全アプリがスクロールなしで収まるかも検査します。描画した画像は `app/build/ui-screenshots` に出ます。
 
-生成先：`app/build/outputs/apk/debug/app-debug.apk`
-
-## インストール
+生成先は `app/build/outputs/apk/debug/app-debug.apk` です。端末には次のコマンドで入れます。
 
 ```bat
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-起動して **既定のホームに設定** を押し、一覧からHydraを選びます。元のホームに戻すときも、同じ画面で選び直します。
-
 ## ライセンス
 
-[GNU General Public License v3.0](LICENSE)で公開しています。同梱しているフォントは、次のとおり別のライセンスです。
+Hydra Launcherは[GNU General Public License v3.0](LICENSE)で公開しています。次のものは、それぞれのライセンスに従います。
 
-## 同梱しているフォント
+- **[Saira](https://github.com/Omnibus-Type/Saira)**（SIL Open Font License 1.1）：数字と見出しのフォント。英数字だけを取り出して使っています。
+- **AndroidX・Jetpack Compose・Kotlinなどのライブラリ**（Apache License 2.0）：APKに組み込まれます。
 
-数字と見出しに [Saira](https://github.com/Omnibus-Type/Saira)（SIL Open Font License 1.1）の英数字だけを取り出して使っています。ライセンス全文は `app/src/main/assets/licenses/Saira-OFL.txt` にあり、APKにも含まれます。
+各ライセンスの全文は `app/src/main/assets/licenses` にあり、APKにも含まれます。

@@ -17,6 +17,16 @@ class GridFitTest {
     }
 
     @Test
+    fun spreadRowsFillTheSpaceButStayTogether() {
+        val fit = fit(29)
+        val rows = ceil(29f / fit.columns)
+        val slightlyTaller = fit.height(29) + 60f
+        assertEquals(slightlyTaller, fit.spread(29, slightlyTaller).cellHeight * rows, 0.1f)
+        assertEquals(fit.cellHeight * 1.3f, fit.spread(29, 5_000f).cellHeight, 0.1f)
+        assertEquals(fit.cellHeight, fit.spread(29, 10f).cellHeight, 0.1f)
+    }
+
+    @Test
     fun manyAppsDropLabelsBeforeScrolling() {
         val fit = fit(90)
         assertFalse(fit.showLabels)

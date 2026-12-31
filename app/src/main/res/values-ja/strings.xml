@@ -63,4 +63,12 @@
     <string name="icons_monochrome">単色</string>
     <string name="in_use">選択中</string>
     <string name="no_icon_packs">アイコンパックをインストールすると、ここに表示されます。</string>
+    <string name="settings_file">設定の引き継ぎ</string>
+    <string name="settings_file_detail">ウィジェット以外の設定が対象です</string>
+    <string name="save_settings">設定をファイルに保存</string>
+    <string name="load_settings">ファイルから設定を読み込む</string>
+    <string name="settings_saved">設定を保存しました</string>
+    <string name="settings_loaded">設定を読み込みました</string>
+    <string name="error_settings_save">ファイルを保存できませんでした</string>
+    <string name="error_settings_load">Hydraの設定として読み込めないファイルです</string>
 </resources>

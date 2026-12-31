@@ -17,10 +17,12 @@ import android.content.pm.PackageInfo
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
+import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -122,6 +124,7 @@ class OneScreenTest {
             .commit()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitUntil(20_000) { appCells().size >= apps.coerceAtMost(1) }
+        compose.waitUntil(20_000) { withViewModel { model -> model.visible.none { it.icon == null } } }
         compose.waitForIdle()
         scenario.onActivity {
             val viewModel = ViewModelProvider(it)[LauncherViewModel::class.java]
@@ -585,6 +588,41 @@ class OneScreenTest {
         compose.onNode(hasSetTextAction()).performImeAction()
         assertEquals("The search key copies too", "2", clipboard.primaryClip!!.getItemAt(0).text)
         assertEquals(null, shadowOf(app).nextStartedActivity)
+    }
+
+    private fun showKeyboard(shown: Boolean) {
+        dispatchKeyboard(shown)
+        compose.waitForIdle()
+    }
+
+    private fun dispatchKeyboard(shown: Boolean) {
+        scenario.onActivity {
+            val ime = WindowInsets.Type.ime()
+            val insets = WindowInsets.Builder().setInsets(ime, Insets.of(0, 0, 0, if (shown) 600 else 0)).setVisible(ime, shown).build()
+            it.window.decorView.dispatchApplyWindowInsets(insets)
+        }
+    }
+
+    /** The field changes size several times on the way back from a search; no cell may keep a size from in between. */
+    @Test
+    @Config(qualifiers = "w448dp-h950dp-xhdpi")
+    fun everyCellFitsAgainAfterASearch() {
+        open(apps = 21, pins = 4, widgets = 0)
+        val places = { appCells().associate { it.id to it.boundsInRoot } }
+        val before = places().values.toList()
+        for (query in listOf("", "1+2", "ma")) for (keyboardFirst in listOf(true, false)) for (frames in 0..4) {
+            showKeyboard(true)
+            withViewModel { it.search(query) }
+            compose.waitForIdle()
+            // On a phone these two are only frames apart.
+            compose.mainClock.autoAdvance = false
+            if (keyboardFirst) dispatchKeyboard(false) else withViewModel { it.reset() }
+            repeat(frames) { compose.mainClock.advanceTimeByFrame() }
+            if (keyboardFirst) withViewModel { it.reset() } else dispatchKeyboard(false)
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            assertEquals("After \"$query\", keyboard first: $keyboardFirst, $frames frames", before, places().values.toList())
+        }
     }
 
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */

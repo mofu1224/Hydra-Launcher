@@ -2,6 +2,7 @@ package dev.hydralauncher
 
 import android.graphics.Rect
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -24,13 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -40,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onPlaced
@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.coerceAtMost
@@ -205,8 +206,6 @@ fun AppField(
         // The index can be taller than the apps; spreading them avoids a hole under the title.
         if (allowOverview && natural.showLabels) natural.spread(apps.size, maxHeight.value) else natural
     }
-    // Rounding up would push the last row out of a grid that can't scroll.
-    val cellHeight = with(density) { fit.cellHeight.dp.toPx().toInt().toDp() }
     if (watermark != null) {
         val size = with(density) { min(maxHeight * 0.6f, 220.dp).toSp() }
         Label(
@@ -218,28 +217,47 @@ fun AppField(
             font = TechFont,
         )
     }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(fit.columns),
-        state = remember(filter) { LazyGridState() },
-        userScrollEnabled = fit.scrolls,
-    ) {
-        itemsIndexed(apps, key = { _, app -> app.key }) { index, app ->
-            AppCell(
-                app = app,
-                iconSize = fit.iconSize.dp,
-                showLabel = fit.showLabels,
-                onLaunch = if (fit.overview) { tapped, _ -> onEnlarge(tapped) } else onLaunch,
-                onMenu = onMenu,
-                modifier = Modifier.height(cellHeight),
-                // Without names, the initials show where each part of the alphabet begins.
-                initial = app.section.takeIf { filter.isEmpty() && !fit.showLabels && apps.getOrNull(index - 1)?.section != it },
-                first = markFirst && index == 0,
-                fresh = app.key in fresh,
-                clickLabel = if (fit.overview) R.string.enlarge else R.string.open,
-            )
+    val scroll = remember(filter) { ScrollState(0) }
+    CellGrid(fit, if (fit.scrolls) Modifier.verticalScroll(scroll) else Modifier) {
+        apps.forEachIndexed { index, app ->
+            key(app.key) {
+                AppCell(
+                    app = app,
+                    iconSize = fit.iconSize.dp,
+                    showLabel = fit.showLabels,
+                    onLaunch = if (fit.overview) { tapped, _ -> onEnlarge(tapped) } else onLaunch,
+                    onMenu = onMenu,
+                    // Without names, the initials show where each part of the alphabet begins.
+                    initial = app.section.takeIf { filter.isEmpty() && !fit.showLabels && apps.getOrNull(index - 1)?.section != it },
+                    first = markFirst && index == 0,
+                    fresh = app.key in fresh,
+                    clickLabel = if (fit.overview) R.string.enlarge else R.string.open,
+                )
+            }
         }
     }
 }
+
+/**
+ * Nearly always shows everything, so there is nothing for a lazy grid to save. Here one place decides the size of
+ * every cell; a lazy grid could leave a cell at an earlier size when the field changed several times in a row.
+ */
+@Composable
+private fun CellGrid(fit: GridFit, modifier: Modifier, cells: @Composable () -> Unit) =
+    Layout(cells, modifier.fillMaxWidth()) { measurables, constraints ->
+        val width = constraints.maxWidth
+        fun left(column: Int) = width * column / fit.columns
+        // Rounding up would push the last row out of a grid that can't scroll.
+        val height = fit.cellHeight.dp.toPx().toInt()
+        val placeables = measurables.mapIndexed { index, cell ->
+            val column = index % fit.columns
+            cell.measure(Constraints.fixed(left(column + 1) - left(column), height))
+        }
+        val rows = (placeables.size + fit.columns - 1) / fit.columns
+        layout(width, rows * height) {
+            placeables.forEachIndexed { index, cell -> cell.placeRelative(left(index % fit.columns), index / fit.columns * height) }
+        }
+    }
 
 /** Slide or tap to narrow the field to one section; tapping the active section clears it. */
 @Composable

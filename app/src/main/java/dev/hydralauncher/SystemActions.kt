@@ -30,7 +30,7 @@ class AppShortcut(val info: ShortcutInfo, val label: String, val icon: AppIcon?)
 class SystemActions(private val context: Context, private val onMessage: (Int) -> Unit) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
 
-    /** [from] is the icon's place in the window; the app opens out of it. */
+    /** [from] is the icon's place in the window; the app opens out of it where Android allows (17 plays its own animation). */
     fun launch(app: AppEntry, from: Rect? = null) = attempt(R.string.error_launch) {
         val opening = from?.let(::openingFrom)
         if (app.shortcut != null) {

@@ -21,7 +21,8 @@ import kotlinx.coroutines.launch
 sealed interface Sheet {
     data class AppMenu(val key: String) : Sheet
     data object Settings : Sheet
-    class AddShortcut(val request: LauncherApps.PinItemRequest) : Sheet
+    data class Rename(val key: String) : Sheet
+    class AddItem(val request: LauncherApps.PinItemRequest) : Sheet
     data object WidgetPicker : Sheet
 }
 
@@ -32,7 +33,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var loadedLocale = Locale.getDefault()
 
     val preferences get() = store.current
-    private var installed by mutableStateOf<List<AppEntry>?>(null)
+    private var found by mutableStateOf<List<AppEntry>?>(null)
+    private val installed by derivedStateOf {
+        val names = preferences.names
+        if (names.isEmpty()) found else found?.map { app -> names[app.key]?.let(app::named) ?: app }?.sortedWith(appOrder())
+    }
+
+    /** Taken when a search starts, so results don't shuffle under the finger that opens one. */
+    private var usage by mutableStateOf(emptyMap<String, Float>())
 
     var query by mutableStateOf("")
         private set
@@ -67,7 +75,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         when {
             !typed.isEmpty -> visible
                 .mapNotNull { app -> app.terms.rank(typed)?.let { it to app } }
-                .sortedBy { it.first }
+                .sortedWith(compareBy({ it.first }, { -(usage[it.second.key] ?: 0f) }))
                 .map { it.second }
             chosen != null -> visible.filter { it.section == chosen }
             else -> unpinned
@@ -77,7 +85,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             merge(catalog.changes(), refresh).onStart { emit(Unit) }.collect {
-                catalog.load { installed = it }
+                catalog.load { found = it }
                 if (preferences.pinned == null) {
                     save { it.copy(pinned = catalog.suggestedPins(installed.orEmpty())) }
                 }
@@ -103,7 +111,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (app.shortcut?.let(catalog::removeShortcut) == true) reload() else toast(R.string.error_shortcut)
     }
 
+    fun recordLaunch(app: AppEntry) = store.recordLaunch(app.key)
+
     fun search(text: String) {
+        if (query.isEmpty()) usage = store.usage
         query = text
         section = null
     }
@@ -135,9 +146,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun movePin(key: String, offset: Int) {
         val keys = pinned.map(AppEntry::key)
         val neighbour = keys.getOrNull(keys.indexOf(key) + offset) ?: return
-        save { saved ->
-            saved.copy(pinned = saved.pinned.orEmpty().map { if (it == key) neighbour else if (it == neighbour) key else it })
-        }
+        orderPins(keys.map { if (it == key) neighbour else if (it == neighbour) key else it })
+    }
+
+    /** Pins that are missing right now, say from a paused profile, keep their place. */
+    fun orderPins(keys: List<String>) {
+        val next = keys.iterator()
+        save { saved -> saved.copy(pinned = saved.pinned.orEmpty().map { if (it in keys) next.next() else it }) }
+    }
+
+    fun isRenamed(key: String) = key in preferences.names
+
+    /** A blank name, or the one the app came with, removes the custom name. */
+    fun rename(key: String, name: String) {
+        val clean = name.replace(Regex("\\s+"), " ").trim()
+        val original = found?.firstOrNull { it.key == key }?.label
+        save { it.copy(names = if (clean.isEmpty() || clean == original) it.names - key else it.names + (key to clean)) }
+        if (section !in sections) section = null
     }
 
     fun hide(key: String) = save { it.copy(hidden = it.hidden + key) }

@@ -54,4 +54,8 @@
     <string name="dots_off">オフ</string>
     <string name="theme">テーマ</string>
     <string name="theme_system">端末に合わせる</string>
+    <string name="rename">名前を変更</string>
+    <string name="save">保存</string>
+    <string name="original_name">元の名前に戻す</string>
+    <string name="widgets_full">ウィジェットは%1$d個までです。先に設定で1つ削除してください。</string>
 </resources>

@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,11 +34,22 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -52,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 
 /** The divider, the gap below it, and 2dp of slack for pixel rounding. */
 private const val DIVIDER_SPACE = 1f + HOME_GAP + 2f
@@ -68,6 +82,7 @@ fun HomeScreen(
     val focus = LocalFocusManager.current
     LaunchedEffect(viewModel.resets) { focus.clearFocus() }
 
+    val launch = { app: AppEntry -> if (actions.launch(app)) viewModel.recordLaunch(app) }
     val openMenu = { app: AppEntry -> viewModel.sheet = Sheet.AppMenu(app.key) }
     // While typing, results get the whole screen; everything else returns afterwards.
     val searching = viewModel.query.isNotEmpty() || WindowInsets.isImeVisible
@@ -96,7 +111,14 @@ fun HomeScreen(
     }
     val favourites: @Composable (TopFit) -> Unit = { fit ->
         WidgetStrip(viewModel.preferences.widgets, fit.widgetHeight.dp, widgets)
-        PinnedApps(viewModel.pinned, fit, { actions.launch(it) }, openMenu)
+        PinnedApps(
+            apps = viewModel.pinned,
+            fit = fit,
+            onLaunch = launch,
+            onMenu = openMenu,
+            onDrag = { viewModel.sheet = null },
+            onOrder = viewModel::orderPins,
+        )
     }
     val apps: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +133,7 @@ fun HomeScreen(
                     allowOverview = viewModel.section == null && viewModel.query.isEmpty(),
                     markFirst = viewModel.query.isNotBlank(),
                     onEnlarge = { viewModel.showSection(it.section) },
-                    onLaunch = { actions.launch(it) },
+                    onLaunch = launch,
                     onMenu = openMenu,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
@@ -133,7 +155,7 @@ fun HomeScreen(
                 val best = viewModel.field.firstOrNull()
                 when {
                     viewModel.query.isBlank() -> focus.clearFocus()
-                    best != null -> actions.launch(best)
+                    best != null -> launch(best)
                     else -> actions.searchWeb(viewModel.query.trim())
                 }
             },
@@ -186,22 +208,84 @@ fun HomeScreen(
     viewModel.sheet?.let { SheetHost(it, viewModel, widgets, actions) }
 }
 
+private data class PinDrag(val key: String, val position: Offset)
+
+private fun slotAt(position: Offset, slot: Size): Int {
+    val column = (position.x / slot.width).toInt().coerceIn(0, PIN_COLUMNS - 1)
+    return (position.y / slot.height).toInt().coerceAtLeast(0) * PIN_COLUMNS + column
+}
+
+private fun List<AppEntry>.withMoved(key: String, slot: Int): List<AppEntry> {
+    val moved = firstOrNull { it.key == key } ?: return this
+    return (this - moved).toMutableList().apply { add(slot.coerceAtMost(size), moved) }
+}
+
 @Composable
 private fun PinnedApps(
     apps: List<AppEntry>,
     fit: TopFit,
     onLaunch: (AppEntry) -> Unit,
     onMenu: (AppEntry) -> Unit,
+    onDrag: () -> Unit,
+    onOrder: (List<String>) -> Unit,
 ) {
     if (apps.isEmpty()) return
+    var drag by remember { mutableStateOf<PinDrag?>(null) }
+    val current by rememberUpdatedState(apps)
+    val startDrag by rememberUpdatedState(onDrag)
+    val saveOrder by rememberUpdatedState(onOrder)
     BoxWithConstraints {
         val iconSize = min(48.dp, maxWidth / PIN_COLUMNS * 0.8f)
-        Column {
-            apps.chunked(PIN_COLUMNS).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { app ->
+        val slot = Size(constraints.maxWidth / PIN_COLUMNS.toFloat(), with(LocalDensity.current) { fit.pinRow.dp.toPx() })
+        val shown = drag?.let { apps.withMoved(it.key, slotAt(it.position, slot)) } ?: apps
+        Column(
+            Modifier.pointerInput(slot) {
+                awaitEachGesture {
+                    // Watching from the outside: the pressed app opens its menu as usual, and moving on turns that into a drag.
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val app = current.getOrNull(slotAt(down.position, slot)) ?: return@awaitEachGesture
+                    suspend fun AwaitPointerEventScope.next() =
+                        awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }?.takeIf { it.pressed }
+
+                    fun PointerInputChange.isAway() = (position - down.position).getDistance() > viewConfiguration.touchSlop
+                    val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) if (next()?.isAway() != false) break
+                    }
+                    if (endedEarly != null) return@awaitEachGesture
+                    try {
+                        while (true) {
+                            val change = next() ?: break
+                            if (drag == null && !change.isAway()) continue
+                            if (drag == null) startDrag()
+                            change.consume()
+                            drag = PinDrag(app.key, change.position)
+                        }
+                        drag?.let { end -> saveOrder(current.withMoved(end.key, slotAt(end.position, slot)).map(AppEntry::key)) }
+                    } finally {
+                        drag = null
+                    }
+                }
+            },
+        ) {
+            shown.chunked(PIN_COLUMNS).forEachIndexed { rowIndex, row ->
+                Row(Modifier.fillMaxWidth().zIndex(if (row.any { it.key == drag?.key }) 1f else 0f)) {
+                    row.forEachIndexed { column, app ->
                         key(app.key) {
-                            AppCell(app, iconSize, fit.pinLabels, onLaunch, onMenu, Modifier.weight(1f).height(fit.pinRow.dp))
+                            val held = drag?.takeIf { it.key == app.key }
+                            val lift = if (held == null) Modifier else Modifier.zIndex(1f).graphicsLayer {
+                                translationX = held.position.x - (column + 0.5f) * slot.width
+                                translationY = held.position.y - (rowIndex + 0.5f) * slot.height
+                                scaleX = 1.12f
+                                scaleY = 1.12f
+                            }
+                            AppCell(
+                                app = app,
+                                iconSize = iconSize,
+                                showLabel = fit.pinLabels,
+                                onLaunch = onLaunch,
+                                onMenu = onMenu,
+                                modifier = Modifier.weight(1f).height(fit.pinRow.dp).then(lift),
+                            )
                         }
                     }
                     repeat(PIN_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }

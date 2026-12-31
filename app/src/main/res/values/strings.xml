@@ -54,4 +54,8 @@
     <string name="dots_off">Off</string>
     <string name="theme">Theme</string>
     <string name="theme_system">System</string>
+    <string name="rename">Rename</string>
+    <string name="save">Save</string>
+    <string name="original_name">Use original name</string>
+    <string name="widgets_full">There is room for %1$d widgets. Remove one in settings first.</string>
 </resources>

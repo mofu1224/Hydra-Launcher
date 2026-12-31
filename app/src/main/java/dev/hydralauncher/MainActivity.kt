@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
         actions = SystemActions(this, viewModel::toast)
         isDefaultHome = actions.isDefaultHome()
         viewModel.onLocale(Locale.getDefault())
-        if (savedInstanceState == null) showShortcutRequest(intent)
+        if (savedInstanceState == null) showPinRequest(intent)
         setContent {
             val dark = viewModel.preferences.dark ?: isSystemInDarkTheme()
             val palette = if (dark) DarkPalette else LightPalette
@@ -74,11 +74,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         viewModel.reset()
-        showShortcutRequest(intent)
+        showPinRequest(intent)
     }
 
-    private fun showShortcutRequest(intent: Intent) {
-        actions.shortcutRequest(intent)?.let { viewModel.sheet = Sheet.AddShortcut(it) }
+    private fun showPinRequest(intent: Intent) {
+        actions.pinRequest(intent)?.let { viewModel.sheet = Sheet.AddItem(it) }
     }
 
     @Deprecated("AppWidgetHost only reports setup results through this callback")

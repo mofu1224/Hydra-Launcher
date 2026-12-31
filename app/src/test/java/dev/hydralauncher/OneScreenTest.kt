@@ -3,6 +3,9 @@ package dev.hydralauncher
 import android.app.Activity
 import android.app.Application
 import android.app.Notification
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -32,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -283,6 +288,128 @@ class OneScreenTest {
         assertTrue(NotificationDots.apps.isEmpty())
     }
 
+    /** What Android hands over when an app calls requestPinShortcut or requestPinAppWidget. */
+    private fun pinRequest(type: Int, content: Pair<String, Any>, onAccept: () -> Unit): LauncherApps.PinItemRequest {
+        val remote = Class.forName("android.content.pm.IPinItemRequest")
+        val inner = Proxy.newProxyInstance(remote.classLoader, arrayOf(remote)) { _, method, _ ->
+            when (method.name) {
+                "isValid" -> true
+                content.first -> content.second
+                "accept" -> { onAccept(); true }
+                else -> null
+            }
+        }
+        return LauncherApps.PinItemRequest::class.java.getDeclaredConstructor(remote, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }.newInstance(inner, type)
+    }
+
+    private fun deliver(action: String, request: LauncherApps.PinItemRequest) {
+        scenario.onActivity {
+            val intent = Intent(action).putExtra(LauncherApps.EXTRA_PIN_ITEM_REQUEST, request)
+            Activity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java).apply { isAccessible = true }.invoke(it, intent)
+        }
+        compose.waitForIdle()
+    }
+
+    private fun <T> withViewModel(read: (LauncherViewModel) -> T): T {
+        var result: Result<T>? = null
+        scenario.onActivity { result = runCatching { read(ViewModelProvider(it)[LauncherViewModel::class.java]) } }
+        return result!!.getOrThrow()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun anAppCanAddItsWidgetWhileThereIsRoom() {
+        var accepted = 0
+        val info = AppWidgetProviderInfo().apply {
+            provider = ComponentName("test.app", "test.app.Widget")
+            label = "Test widget"
+            javaClass.getField("providerInfo").set(this, ActivityInfo().apply {
+                packageName = "test.app"
+                nonLocalizedLabel = "Test widget"
+                applicationInfo = ApplicationInfo().apply { packageName = "test.app" }
+            })
+        }
+        val request = pinRequest(LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET, "getAppWidgetProviderInfo" to info) { accepted++ }
+        open(apps = 20, pins = 5, widgets = 1)
+        deliver(LauncherApps.ACTION_CONFIRM_PIN_APPWIDGET, request)
+        compose.onNodeWithText("Add widget").performClick()
+        compose.waitForIdle()
+        assertEquals(0, accepted)
+        scenario.onActivity {
+            // Android asks for permission first; allowing it binds the widget.
+            val ask = shadowOf(it).nextStartedActivityForResult.intent
+            assertEquals(AppWidgetManager.ACTION_APPWIDGET_BIND, ask.action)
+            val id = ask.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+            shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(id, info)
+            shadowOf(it).receiveResult(ask, Activity.RESULT_OK, null)
+        }
+        compose.waitForIdle()
+        assertEquals(1, accepted)
+        assertEquals(2, withViewModel { it.preferences.widgets.size })
+
+        deliver(LauncherApps.ACTION_CONFIRM_PIN_APPWIDGET, request)
+        compose.onNodeWithText("Add widget").assertDoesNotExist()
+        compose.onNodeWithText("Remove one in settings", substring = true).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun draggingReordersPins() {
+        open(apps = 30, pins = 7, widgets = 0)
+        val names = { withViewModel { model -> model.pinned.map(AppEntry::label) } }
+        assertEquals(listOf("Alarm", "Books", "Camera", "Drive", "Earth", "Files", "Gmail"), names())
+        val from = compose.onNodeWithText("Alarm").fetchSemanticsNode().boundsInRoot.center
+        val to = compose.onNodeWithText("Gmail").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(from) }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue("A long press opens the menu", withViewModel { it.sheet } is Sheet.AppMenu)
+        compose.onAllNodes(isRoot()).onFirst().performTouchInput { moveTo(from + (to - from) / 2f) }
+        compose.waitForIdle()
+        assertEquals("Dragging closes it", null, withViewModel { it.sheet })
+        compose.onRoot().performTouchInput { moveTo(to) }
+        compose.waitForIdle()
+        save("dragging")
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("Books", "Camera", "Drive", "Earth", "Files", "Gmail", "Alarm"), names())
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun renamedAppsMoveAndStayFindable() {
+        open(apps = 24, pins = 0, widgets = 0)
+        compose.onNodeWithText("Maps").performTouchInput { longClick() }
+        compose.onNodeWithText("Rename").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Rename").performTextReplacement("Atlas\tnew")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitForIdle()
+        assertEquals("Atlas new", withViewModel { it.visible[1].label })
+        for (query in listOf("atlas", "maps")) {
+            assertEquals("Atlas new", withViewModel { it.search(query); it.field.first().label })
+        }
+        assertEquals("Atlas new", PreferenceStore(app).current.names.values.single())
+        withViewModel { it.reset(); it.rename(it.visible[1].key, " ") }
+        assertEquals("Books", withViewModel { it.visible[1].label })
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun oftenOpenedAppsComeFirstAmongEqualMatches() {
+        open(apps = 60, pins = 0, widgets = 0)
+        assertEquals("Camera", withViewModel { it.search("ca"); it.field.first().label })
+        withViewModel { model ->
+            val second = model.visible.first { it.label == "Camera 1" }
+            model.recordLaunch(second)
+            assertEquals("Results hold still during a search", "Camera", model.field.first().label)
+            model.reset()
+            model.search("ca")
+            assertEquals("Camera 1", model.field.first().label)
+        }
+    }
+
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [PinnedShortcuts::class])
@@ -290,26 +417,11 @@ class OneScreenTest {
         shadowOf(app.getSystemService(LauncherApps::class.java)).setHasShortcutHostPermission(true)
         PinnedShortcuts.pinned = emptyList()
         val shortcut = ShortcutInfo.Builder(app, "z").setShortLabel("Zebra note").setIntent(Intent("x")).build()
-        val remote = Class.forName("android.content.pm.IPinItemRequest")
-        val inner = Proxy.newProxyInstance(remote.classLoader, arrayOf(remote)) { _, method, _ ->
-            when (method.name) {
-                "isValid" -> true
-                "getShortcutInfo" -> shortcut
-                "accept" -> { PinnedShortcuts.pinned = listOf(shortcut); true }
-                else -> null
-            }
+        val request = pinRequest(LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT, "getShortcutInfo" to shortcut) {
+            PinnedShortcuts.pinned = listOf(shortcut)
         }
-        val request = LauncherApps.PinItemRequest::class.java
-            .getDeclaredConstructor(remote, Int::class.javaPrimitiveType)
-            .apply { isAccessible = true }
-            .newInstance(inner, LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT)
-
         open(apps = 20, pins = 5, widgets = 0)
-        scenario.onActivity {
-            val intent = Intent(LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT).putExtra(LauncherApps.EXTRA_PIN_ITEM_REQUEST, request)
-            Activity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java).apply { isAccessible = true }.invoke(it, intent)
-        }
-        compose.waitForIdle()
+        deliver(LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT, request)
         assertEquals(20, appCells().size)
         compose.onNodeWithText("Add to home").performClick()
         compose.waitUntil(20_000) { appCells().size == 21 }

@@ -7,7 +7,9 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -22,6 +24,9 @@ class WidgetController(private val activity: ComponentActivity, private val view
     private val manager = AppWidgetManager.getInstance(activity)
     private val host = AppWidgetHost(activity.applicationContext, HOST_ID)
     private var pendingId: Int? = null
+
+    /** Set while adding a widget another app asked for; that app is told once it is in place. */
+    private var pendingRequest: LauncherApps.PinItemRequest? = null
 
     private val bindRequest = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         pendingId?.let { id -> if (it.resultCode == Activity.RESULT_OK) configure(id) else discard(id) }
@@ -51,9 +56,10 @@ class WidgetController(private val activity: ComponentActivity, private val view
 
     fun createView(id: Int): AppWidgetHostView = host.createView(activity, id, info(id))
 
-    fun add(provider: AppWidgetProviderInfo) {
+    fun add(provider: AppWidgetProviderInfo, request: LauncherApps.PinItemRequest? = null) {
         val id = host.allocateAppWidgetId()
         pendingId = id
+        pendingRequest = request
         if (manager.bindAppWidgetIdIfAllowed(id, provider.profile, provider.provider, null)) {
             configure(id)
             return
@@ -79,7 +85,8 @@ class WidgetController(private val activity: ComponentActivity, private val view
         val info = info(id)
         if (info == null) {
             fail(id)
-        } else if (info.configure == null || info.setupIsOptional()) {
+        } else if (info.configure == null || info.setupIsOptional() || pendingRequest != null) {
+            // An app that asks for its own widget takes care of the setup.
             finish(id)
         } else {
             try {
@@ -99,8 +106,18 @@ class WidgetController(private val activity: ComponentActivity, private val view
     }
 
     private fun finish(id: Int) {
+        val request = pendingRequest
         pendingId = null
-        if (!viewModel.addWidget(id)) host.deleteAppWidgetId(id)
+        pendingRequest = null
+        if (!viewModel.addWidget(id)) {
+            host.deleteAppWidgetId(id)
+            return
+        }
+        try {
+            request?.accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, id) })
+        } catch (_: IllegalStateException) {
+            // The app stopped waiting. The widget works without it knowing.
+        }
     }
 
     private fun fail(id: Int) {
@@ -110,6 +127,7 @@ class WidgetController(private val activity: ComponentActivity, private val view
 
     private fun discard(id: Int) {
         pendingId = null
+        pendingRequest = null
         host.deleteAppWidgetId(id)
     }
 }

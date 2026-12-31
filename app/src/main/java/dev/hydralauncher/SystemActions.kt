@@ -66,11 +66,13 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
         launcherApps.startShortcut(shortcut.info, null, null)
     }
 
-    /** The request another app made through "Add to home screen", if [intent] carries one. */
-    fun shortcutRequest(intent: Intent): LauncherApps.PinItemRequest? {
-        if (intent.action != LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT) return null
+    /** The shortcut or widget another app asks to put on the home screen, if [intent] carries one. */
+    fun pinRequest(intent: Intent): LauncherApps.PinItemRequest? {
+        if (intent.action != LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT &&
+            intent.action != LauncherApps.ACTION_CONFIRM_PIN_APPWIDGET
+        ) return null
         return launcherApps.getPinItemRequest(intent)?.takeIf {
-            it.isValid && it.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT && it.shortcutInfo != null
+            it.isValid && (it.shortcutInfo != null || it.getAppWidgetProviderInfo(context) != null)
         }
     }
 
@@ -117,9 +119,11 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    private fun attempt(error: Int, action: () -> Unit) {
+    /** Returns whether [action] went through. */
+    private fun attempt(error: Int, action: () -> Unit): Boolean {
         try {
             action()
+            return true
         } catch (_: ActivityNotFoundException) {
             onError(error)
         } catch (_: SecurityException) {
@@ -127,5 +131,6 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
         } catch (_: IllegalStateException) {
             onError(error)
         }
+        return false
     }
 }

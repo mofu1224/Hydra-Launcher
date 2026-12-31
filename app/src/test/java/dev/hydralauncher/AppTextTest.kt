@@ -73,6 +73,26 @@ class AppTextTest {
     }
 
     @Test
+    fun findsKanjiNamesByReading() {
+        finds("設定", "せって")
+        finds("設定", "settei")
+        finds("三井住友銀行", "ginko")
+        finds("Google 翻訳", "honyaku")
+        finds("乗換案内", "のりかえ")
+        assertNull(SearchTerms("設定", "x.y").rank(SearchQuery("denwa")))
+    }
+
+    @Test
+    fun usageFollowsHabits() {
+        var usage = emptyMap<String, Float>()
+        repeat(5) { usage = fadeUsage(usage, "old") }
+        repeat(20) { usage = fadeUsage(usage, "new") }
+        assertTrue(usage.getValue("new") > usage.getValue("old"))
+        repeat(200) { usage = fadeUsage(usage, "new") }
+        assertEquals(setOf("new"), usage.keys)
+    }
+
+    @Test
     fun findsKanaNamesTypedInLatinLetters() {
         finds("カメラ", "kame")
         finds("カレンダー", "karenda-")

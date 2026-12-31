@@ -124,26 +124,52 @@ val sectionOrder: Comparator<String> = compareBy(::sectionRank).thenBy { it }
 
 private val GENERIC_PACKAGE_PARTS = setOf("com", "org", "net", "jp", "co", "android", "google", "app", "apps")
 
-class SearchTerms(label: String, packageName: String) {
-    private val text = foldText(label)
-    private val words = text.split(Regex("[^\\p{L}\\p{N}]+")).filter(String::isNotEmpty)
-    private val sounds = phonetic(label)
-    private val soundWords = words.map(::phonetic)
-    private val packageParts = packageName.lowercase(Locale.ROOT).split('.').filterNot(GENERIC_PACKAGE_PARTS::contains)
+/** Android can't say how a kanji name is read, so the words app names are commonly made of are listed here. */
+private val READINGS = mapOf(
+    "設定" to "せってい", "電話" to "でんわ", "連絡先" to "れんらくさき", "時計" to "とけい", "電卓" to "でんたく",
+    "計算機" to "けいさんき", "天気" to "てんき", "写真" to "しゃしん", "画像" to "がぞう", "動画" to "どうが",
+    "地図" to "ちず", "音楽" to "おんがく", "銀行" to "ぎんこう", "証券" to "しょうけん", "翻訳" to "ほんやく",
+    "録音" to "ろくおん", "録画" to "ろくが", "予定表" to "よていひょう", "予定" to "よてい", "辞書" to "じしょ",
+    "健康" to "けんこう", "歩数計" to "ほすうけい", "乗換案内" to "のりかえあんない", "乗換" to "のりかえ",
+    "時刻表" to "じこくひょう", "新聞" to "しんぶん", "書籍" to "しょせき", "読書" to "どくしょ", "郵便" to "ゆうびん",
+    "懐中電灯" to "かいちゅうでんとう", "検索" to "けんさく", "端末" to "たんまつ", "管理" to "かんり", "家計簿" to "かけいぼ",
+    "日記" to "にっき", "手帳" to "てちょう", "学習" to "がくしゅう", "英語" to "えいご", "買い物" to "かいもの",
+    "支払い" to "しはらい", "楽天" to "らくてん", "三井住友" to "みついすみとも", "三菱" to "みつびし", "日本" to "にほん",
+    "東京" to "とうきょう", "図書館" to "としょかん", "防災" to "ぼうさい", "緊急" to "きんきゅう", "情報" to "じょうほう",
+    "速報" to "そくほう", "通話" to "つうわ", "名刺" to "めいし", "交通" to "こうつう", "駐車場" to "ちゅうしゃじょう",
+    "料理" to "りょうり", "宅配" to "たくはい", "診察券" to "しんさつけん", "薬" to "くすり",
+).toList().sortedByDescending { it.first.length }
 
-    /** Lower is better; null means no match. */
-    fun rank(query: SearchQuery): Int? {
-        val typed = query.folded
-        val sound = query.phonetic
-        return when {
+/** [label] with the kanji words that are known written in kana, or null if there are none. */
+fun readingOf(label: String): String? =
+    READINGS.fold(label) { text, (word, kana) -> text.replace(word, kana) }.takeIf { it != label }
+
+/** [originalName] keeps an app the user renamed findable under the name it came with. */
+class SearchTerms(label: String, packageName: String, originalName: String? = null) {
+    private class Name(name: String) {
+        private val text = foldText(name)
+        private val words = text.split(Regex("[^\\p{L}\\p{N}]+")).filter(String::isNotEmpty)
+        private val sounds = phonetic(name)
+        private val soundWords = words.map(::phonetic)
+
+        fun rank(typed: String, sound: String): Int? = when {
             typed.isNotEmpty() && text.startsWith(typed) -> 0
             typed.isNotEmpty() && words.any { it.startsWith(typed) } -> 1
             typed.isNotEmpty() && typed in text -> 2
             sound.isEmpty() -> null
             sounds.startsWith(sound) || soundWords.any { it.startsWith(sound) } -> 3
             sound.length >= 3 && sound in sounds -> 4
-            typed.length >= 3 && packageParts.any { typed in it } -> 5
             else -> null
         }
+    }
+
+    private val names = listOfNotNull(label, originalName).flatMap { listOfNotNull(it, readingOf(it)) }.map(::Name)
+    private val packageParts = packageName.lowercase(Locale.ROOT).split('.').filterNot(GENERIC_PACKAGE_PARTS::contains)
+
+    /** Lower is better; null means no match. */
+    fun rank(query: SearchQuery): Int? {
+        val typed = query.folded
+        return names.mapNotNull { it.rank(typed, query.phonetic) }.minOrNull()
+            ?: if (typed.length >= 3 && packageParts.any { typed in it }) 5 else null
     }
 }

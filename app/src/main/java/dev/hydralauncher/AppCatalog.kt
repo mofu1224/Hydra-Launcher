@@ -42,7 +42,18 @@ data class AppEntry(
     val icon: ImageBitmap?,
     /** Set for something another app added to the home screen; null for an app itself. */
     val shortcut: ShortcutInfo? = null,
-)
+) {
+    fun named(name: String) = copy(
+        label = name,
+        section = sectionOf(name),
+        terms = SearchTerms(name, component.packageName, originalName = label),
+    )
+}
+
+/** The order apps are listed in, for the current language. */
+fun appOrder(): Comparator<AppEntry> = compareBy<AppEntry, String>(sectionOrder) { it.section }
+    .thenBy(Collator.getInstance()) { it.label }
+    .thenBy { it.key }
 
 private const val ICON_DP = 56
 private const val SHORTCUT_MARK = "shortcut:"
@@ -51,6 +62,9 @@ class AppCatalog(private val context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val icons = ConcurrentHashMap<String, ImageBitmap>()
+
+    @Volatile
+    private var shortcutPackages = emptySet<String>()
 
     /** Emits whenever the installed apps or profiles change. */
     fun changes(): Flow<Unit> = callbackFlow {
@@ -67,6 +81,8 @@ class AppCatalog(private val context: Context) {
             override fun onPackagesSuspended(names: Array<out String>, user: UserHandle) = changed(*names)
             override fun onPackagesUnsuspended(names: Array<out String>, user: UserHandle) = changed(*names)
             override fun onShortcutsChanged(name: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
+                // Apps update shortcuts all the time; only the pinned ones are on this screen.
+                if (name !in shortcutPackages && shortcuts.none(ShortcutInfo::isPinned)) return
                 icons.keys.removeIf { it.startsWith("$name/$SHORTCUT_MARK") }
                 trySend(Unit)
             }
@@ -90,7 +106,6 @@ class AppCatalog(private val context: Context) {
 
     /** Reports the list as soon as labels are known, then again once every icon is loaded. */
     suspend fun load(onResult: (List<AppEntry>) -> Unit) {
-        val collator = Collator.getInstance()
         val found = withContext(Dispatchers.IO) {
             val apps = launcherApps.profiles
                 .flatMap { user -> launcherApps.getActivityList(null, user) }
@@ -98,11 +113,8 @@ class AppCatalog(private val context: Context) {
                 .map { info -> Found(info.toEntry()) { info.getBadgedIcon(it) } }
             val shortcuts = launcherApps.profiles.flatMap { pinnedShortcuts(it) }
                 .map { info -> Found(info.toEntry()) { launcherApps.getShortcutBadgedIconDrawable(info, it) } }
-            (apps + shortcuts).sortedWith(
-                compareBy<Found, String>(sectionOrder) { it.entry.section }
-                    .thenBy(collator) { it.entry.label }
-                    .thenBy { it.entry.key },
-            )
+            shortcutPackages = shortcuts.mapTo(HashSet()) { it.entry.component.packageName }
+            (apps + shortcuts).sortedWith(compareBy(appOrder(), Found::entry))
         }
         onResult(found.map { it.entry })
         val complete = coroutineScope {

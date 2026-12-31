@@ -26,22 +26,36 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -59,17 +73,43 @@ fun SheetHost(sheet: Sheet, viewModel: LauncherViewModel, widgets: WidgetControl
         }
         Sheet.Settings -> SettingsSheet(viewModel, widgets, actions, close)
         Sheet.WidgetPicker -> WidgetPicker(viewModel, widgets, close)
-        is Sheet.AddShortcut -> AddShortcut(sheet.request, viewModel, actions, close)
+        is Sheet.AddItem -> AddItem(sheet.request, viewModel, widgets, actions, close)
+        is Sheet.Rename -> {
+            val app = viewModel.app(sheet.key)
+            if (app == null) LaunchedEffect(sheet) { close() } else RenameSheet(app, viewModel, close)
+        }
     }
 }
 
 @Composable
-private fun AddShortcut(
+private fun AddItem(
     request: LauncherApps.PinItemRequest,
     viewModel: LauncherViewModel,
+    widgets: WidgetController,
     actions: SystemActions,
     close: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val widget = remember(request) { request.getAppWidgetProviderInfo(context) }
+    if (widget != null) {
+        val icon = viewModel.visible.firstOrNull { it.component.packageName == widget.provider.packageName }?.icon
+        SheetFrame(widgets.name(widget), close, icon) {
+            if (viewModel.preferences.widgets.size < MAX_WIDGETS) {
+                item { SheetRow(stringResource(R.string.add_widget)) { close(); widgets.add(widget, request) } }
+            } else {
+                item {
+                    Label(
+                        stringResource(R.string.widgets_full, MAX_WIDGETS),
+                        Modifier.padding(16.dp),
+                        color = LocalPalette.current.muted,
+                        maxLines = 3,
+                    )
+                }
+            }
+            item { SheetRow(stringResource(R.string.cancel), onClick = close) }
+        }
+        return
+    }
     val shortcut = request.shortcutInfo ?: return
     val name = (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString()
     SheetFrame(name, close, remember(request) { actions.shortcutIcon(shortcut) }) {
@@ -81,6 +121,44 @@ private fun AddShortcut(
             }
         }
         item { SheetRow(stringResource(R.string.cancel), onClick = close) }
+    }
+}
+
+@Composable
+private fun RenameSheet(app: AppEntry, viewModel: LauncherViewModel, close: () -> Unit) {
+    val palette = LocalPalette.current
+    val title = stringResource(R.string.rename)
+    val focus = remember { FocusRequester() }
+    var name by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(app.label, TextRange(0, app.label.length)))
+    }
+    val save = { close(); viewModel.rename(app.key, name.text) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    SheetFrame(title, close, app.icon) {
+        item {
+            BasicTextField(
+                value = name,
+                onValueChange = { name = it },
+                modifier = Modifier.padding(16.dp).fillMaxWidth().focusRequester(focus)
+                    .semantics { contentDescription = title },
+                singleLine = true,
+                textStyle = TextStyle(color = palette.text, fontSize = 15.sp),
+                cursorBrush = SolidColor(palette.text),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { save() }),
+                decorationBox = { field ->
+                    Box(
+                        Modifier.height(48.dp).background(palette.page, ControlShape)
+                            .border(1.dp, palette.muted, ControlShape).padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) { field() }
+                },
+            )
+        }
+        item { SheetRow(stringResource(R.string.save), onClick = save) }
+        if (viewModel.isRenamed(app.key)) {
+            item { SheetRow(stringResource(R.string.original_name)) { close(); viewModel.rename(app.key, "") } }
+        }
     }
 }
 
@@ -108,6 +186,7 @@ private fun AppMenu(app: AppEntry, viewModel: LauncherViewModel, actions: System
         } else {
             item { SheetRow(stringResource(R.string.pin)) { close(); viewModel.pin(app.key) } }
         }
+        item { SheetRow(stringResource(R.string.rename)) { viewModel.sheet = Sheet.Rename(app.key) } }
         item { SheetRow(stringResource(R.string.hide)) { close(); viewModel.hide(app.key) } }
         item { SheetRow(stringResource(R.string.app_info)) { close(); actions.showAppInfo(app) } }
         if (app.shortcut != null) {

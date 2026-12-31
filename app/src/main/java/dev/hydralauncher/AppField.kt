@@ -217,7 +217,8 @@ fun IndexRail(sections: List<String>, selected: String?, onSelect: (String?) -> 
     val select by rememberUpdatedState(onSelect)
     BoxWithConstraints(Modifier.width(RAIL_WIDTH).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
         if (sections.isEmpty()) return@BoxWithConstraints
-        val slot = (maxHeight / sections.size).coerceAtMost(RAIL_SLOT)
+        // Whole pixels: rounding up would squeeze the last letter.
+        val slot = with(LocalDensity.current) { (maxHeight / sections.size).coerceAtMost(RAIL_SLOT).toPx().toInt().toDp() }
         // Where letters would be too small to read, only every nth is written and dots stand in for the rest.
         val step = ceil(MIN_LETTER_SLOT / slot).toInt().coerceAtLeast(1)
         val textSize = with(LocalDensity.current) { (slot * step * 0.7f).coerceAtMost(12.dp).toSp() }

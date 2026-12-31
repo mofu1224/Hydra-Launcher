@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -66,7 +67,28 @@ fun AppImage(icon: AppIcon, modifier: Modifier = Modifier) = Image(
     colorFilter = if (icon.tinted) ColorFilter.tint(LocalPalette.current.text) else null,
 )
 
-private const val PLATE_ALPHA = 28
+private const val PLATE_ALPHA = 36
+private const val PLATE_CUT = 0.24f
+private const val LOOSE_ICON = 0.72f
+
+/** Single-color icons all sit on the same square with one corner cut off, whatever shape the device prefers. */
+private fun plate(size: Int) = Path().apply {
+    val cut = size * PLATE_CUT
+    val end = size.toFloat()
+    moveTo(0f, 0f)
+    lineTo(end, 0f)
+    lineTo(end, end - cut)
+    lineTo(end - cut, end)
+    lineTo(0f, end)
+    close()
+}
+
+/** An adaptive icon's layer is 108 units wide, of which the middle 72 show. */
+private fun Canvas.drawLayer(layer: Drawable, size: Int) {
+    val bleed = size / 4
+    layer.setBounds(-bleed, -bleed, size + bleed, size + bleed)
+    layer.draw(this)
+}
 
 /**
  * The app's own single-color symbol on a faint plate, or null if it has none. Both share one image whose
@@ -77,24 +99,33 @@ fun symbolIcon(drawable: Drawable?, size: Int): AppIcon? {
     val symbol = drawable.monochrome ?: return null
     val bitmap = createBitmap(size, size)
     val canvas = Canvas(bitmap)
-    drawable.setBounds(0, 0, size, size)
-    val plate = drawable.iconMask
+    val plate = plate(size)
     canvas.drawPath(plate, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(PLATE_ALPHA, 255, 255, 255) })
     canvas.clipPath(plate)
-    // A layer is 108 units wide, of which the middle 72 show.
-    val bleed = size / 4
-    symbol.setBounds(-bleed, -bleed, size + bleed, size + bleed)
-    symbol.draw(canvas)
+    canvas.drawLayer(symbol, size)
     return AppIcon(bitmap.asImageBitmap(), tinted = true)
 }
 
+/** For apps without a symbol: the usual icon without its color, on the same plate as the others. */
 fun grayIcon(drawable: Drawable, size: Int): AppIcon {
-    val bitmap = createBitmap(size, size)
+    val colored = createBitmap(size, size)
+    Canvas(colored).apply {
+        clipPath(plate(size))
+        if (drawable is AdaptiveIconDrawable) {
+            drawable.background?.let { drawLayer(it, size) }
+            drawable.foreground?.let { drawLayer(it, size) }
+        } else {
+            drawColor(Color.argb(PLATE_ALPHA * 2, 128, 128, 128))
+            val inner = (size * LOOSE_ICON).toInt()
+            val offset = (size - inner) / 2f
+            drawBitmap(drawable.toBitmap(inner, inner, Bitmap.Config.ARGB_8888), offset, offset, null)
+        }
+    }
     val gray = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
-    Canvas(bitmap).drawBitmap(drawable.toBitmap(size, size, Bitmap.Config.ARGB_8888), 0f, 0f, gray)
+    val bitmap = createBitmap(size, size)
+    Canvas(bitmap).drawBitmap(colored, 0f, 0f, gray)
     return AppIcon(bitmap.asImageBitmap())
 }
-
 /** An installed icon pack: an app whose appfilter.xml names a drawable for each app it covers. */
 class IconPack private constructor(private val resources: Resources, private val packageName: String, private val names: Map<ComponentName, String>) {
     fun icon(component: ComponentName, density: Int): Drawable? {

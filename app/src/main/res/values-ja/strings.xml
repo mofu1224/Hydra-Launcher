@@ -58,4 +58,9 @@
     <string name="save">保存</string>
     <string name="original_name">元の名前に戻す</string>
     <string name="widgets_full">ウィジェットは%1$d個までです。先に設定で1つ削除してください。</string>
+    <string name="icons">アイコン</string>
+    <string name="icons_original">アプリのまま</string>
+    <string name="icons_monochrome">単色</string>
+    <string name="in_use">選択中</string>
+    <string name="no_icon_packs">アイコンパックをインストールすると、ここに表示されます。</string>
 </resources>

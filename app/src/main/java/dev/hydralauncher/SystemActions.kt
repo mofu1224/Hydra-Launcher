@@ -5,6 +5,8 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -14,6 +16,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
@@ -24,7 +27,7 @@ import androidx.core.graphics.drawable.toBitmap
 class AppShortcut(val info: ShortcutInfo, val label: String, val icon: AppIcon?)
 
 /** Everything that hands control to another app. Failures are reported, never thrown. */
-class SystemActions(private val context: Context, private val onError: (Int) -> Unit) {
+class SystemActions(private val context: Context, private val onMessage: (Int) -> Unit) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
 
     /** [from] is the icon's place in the window; the app opens out of it. */
@@ -100,7 +103,7 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
     }
 
     fun accept(request: LauncherApps.PinItemRequest) = attempt(R.string.error_shortcut) {
-        if (!request.accept()) onError(R.string.error_shortcut)
+        if (!request.accept()) onMessage(R.string.error_shortcut)
     }
 
     fun openNotificationAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -112,7 +115,7 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
             Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel")
                 .invoke(context.getSystemService("statusbar"))
         } catch (_: ReflectiveOperationException) {
-            onError(R.string.error_notifications)
+            onMessage(R.string.error_notifications)
         }
     }
 
@@ -127,6 +130,12 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
                 .appendPath(System.currentTimeMillis().toString()).build(),
         ),
     )
+
+    fun copy(text: String) {
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
+        // Newer versions confirm this themselves.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) onMessage(R.string.copied)
+    }
 
     fun searchWeb(query: String) = open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query))
 
@@ -149,11 +158,11 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
             action()
             return true
         } catch (_: ActivityNotFoundException) {
-            onError(error)
+            onMessage(error)
         } catch (_: SecurityException) {
-            onError(error)
+            onMessage(error)
         } catch (_: IllegalStateException) {
-            onError(error)
+            onMessage(error)
         }
         return false
     }

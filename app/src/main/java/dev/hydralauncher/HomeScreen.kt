@@ -168,7 +168,7 @@ fun HomeScreen(
         Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (viewModel.loaded && field.isEmpty() && searching) {
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Label(stringResource(R.string.no_apps_found), color = LocalPalette.current.muted)
+                    if (viewModel.sum == null) Label(stringResource(R.string.no_apps_found), color = LocalPalette.current.muted)
                 }
             } else {
                 AppField(
@@ -187,6 +187,7 @@ fun HomeScreen(
             if (!searching) IndexRail(viewModel.sections, viewModel.section, viewModel::showSection)
         }
         val query = viewModel.query.trim()
+        viewModel.sum?.let { SumResult(it) { actions.copy(it) } }
         if (query.isNotEmpty()) {
             SlabAction(stringResource(R.string.search_web, query)) { actions.searchWeb(query) }
         }
@@ -204,6 +205,7 @@ fun HomeScreen(
                     when {
                         viewModel.query.isBlank() -> focus.clearFocus()
                         best != null -> launch(best, null)
+                        viewModel.sum != null -> viewModel.sum?.let(actions::copy)
                         else -> actions.searchWeb(viewModel.query.trim())
                     }
                 },
@@ -432,6 +434,25 @@ private fun SlabAction(text: String, onClick: () -> Unit) {
                 LineIcon(R.drawable.ic_arrow, null, color = palette.onAccent)
             }
         }
+    }
+}
+
+/** The answer to a sum typed into the search box, large enough to read at a glance. Tapping copies it. */
+@Composable
+private fun SumResult(result: String, onCopy: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    val palette = LocalPalette.current
+    val size = with(LocalDensity.current) { (if (result.length > 12) 24.sp else 34.sp).toDp().coerceAtMost(40.dp).toSp() }
+    Row(
+        Modifier.fillMaxWidth().height(64.dp).background(palette.surface, BarShape).border(1.dp, palette.line, BarShape)
+            .clip(BarShape).interactive(press).clickable(press, null, role = Role.Button, onClick = onCopy)
+            .padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label("=", size = size, weight = FontWeight.Bold, font = TechFont, color = palette.muted)
+        Label(result, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, size = size, weight = FontWeight.Bold, font = TechFont)
+        Label(stringResource(R.string.copy), size = 12.sp, color = palette.muted)
     }
 }
 

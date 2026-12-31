@@ -80,4 +80,6 @@
     <string name="unpinned">「%1$s」のピン留めを外しました</string>
     <string name="app_hidden">「%1$s」を隠しました</string>
     <string name="new_app">新着</string>
+    <string name="copy">コピー</string>
+    <string name="copied">コピーしました</string>
 </resources>

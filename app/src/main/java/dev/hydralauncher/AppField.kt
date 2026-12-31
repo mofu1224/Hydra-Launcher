@@ -1,5 +1,6 @@
 package dev.hydralauncher
 
+import android.graphics.Rect
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +40,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -58,6 +62,7 @@ import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.ceil
@@ -70,12 +75,20 @@ internal val RAIL_WIDTH = 28.dp
 internal val RAIL_SLOT = 24.dp
 private val MIN_LETTER_SLOT = 12.dp
 
+/** Where something was last drawn. Not observable: it is only read when an app opens. */
+private class Spot {
+    var coordinates: LayoutCoordinates? = null
+
+    fun place(): Rect? = coordinates?.takeIf { it.isAttached }?.boundsInWindow()?.takeUnless { it.isEmpty }?.roundToIntRect()
+        ?.let { Rect(it.left, it.top, it.right, it.bottom) }
+}
+
 @Composable
 fun AppCell(
     app: AppEntry,
     iconSize: Dp,
     showLabel: Boolean,
-    onLaunch: (AppEntry) -> Unit,
+    onLaunch: (AppEntry, Rect?) -> Unit,
     onMenu: (AppEntry) -> Unit,
     modifier: Modifier = Modifier,
     @StringRes clickLabel: Int = R.string.open,
@@ -85,6 +98,7 @@ fun AppCell(
     lifted: Boolean = false,
 ) {
     val press = remember { MutableInteractionSource() }
+    val icon = remember { Spot() }
     val palette = LocalPalette.current
     val notified by remember(app) {
         derivedStateOf { app.shortcut == null && (app.component.packageName to app.user) in NotificationDots.apps }
@@ -106,7 +120,7 @@ fun AppCell(
                 onClickLabel = stringResource(clickLabel),
                 onLongClickLabel = stringResource(R.string.app_options),
                 onLongClick = { onMenu(app) },
-                onClick = { onLaunch(app) },
+                onClick = { onLaunch(app, icon.place()) },
             )
             .semantics {
                 if (!showLabel) contentDescription = app.label
@@ -115,7 +129,7 @@ fun AppCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(iconSize)) {
+        Box(Modifier.size(iconSize).onPlaced { icon.coordinates = it }) {
             if (app.icon == null) {
                 Spacer(Modifier.fillMaxSize().background(palette.soft, BarShape))
             } else {
@@ -180,7 +194,7 @@ fun AppField(
     markFirst: Boolean,
     watermark: String?,
     onEnlarge: (AppEntry) -> Unit,
-    onLaunch: (AppEntry) -> Unit,
+    onLaunch: (AppEntry, Rect?) -> Unit,
     onMenu: (AppEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) = BoxWithConstraints(modifier, contentAlignment = Alignment.BottomStart) {
@@ -214,7 +228,7 @@ fun AppField(
                 app = app,
                 iconSize = fit.iconSize.dp,
                 showLabel = fit.showLabels,
-                onLaunch = if (fit.overview) onEnlarge else onLaunch,
+                onLaunch = if (fit.overview) { tapped, _ -> onEnlarge(tapped) } else onLaunch,
                 onMenu = onMenu,
                 modifier = Modifier.height(cellHeight),
                 // Without names, the initials show where each part of the alphabet begins.

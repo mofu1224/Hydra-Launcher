@@ -1,5 +1,6 @@
 package dev.hydralauncher
 
+import android.graphics.Rect
 import android.os.Bundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -105,7 +106,7 @@ fun HomeScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(viewModel.resets) { focus.clearFocus() }
 
-    val launch = { app: AppEntry -> if (actions.launch(app)) viewModel.recordLaunch(app) }
+    val launch = { app: AppEntry, from: Rect? -> if (actions.launch(app, from)) viewModel.recordLaunch(app) }
     val openMenu = { app: AppEntry -> viewModel.sheet = Sheet.AppMenu(app.key) }
     // While typing, results get the whole screen; everything else returns afterwards.
     val searching = viewModel.query.isNotEmpty() || WindowInsets.isImeVisible
@@ -202,7 +203,7 @@ fun HomeScreen(
                     val best = viewModel.field.firstOrNull()
                     when {
                         viewModel.query.isBlank() -> focus.clearFocus()
-                        best != null -> launch(best)
+                        best != null -> launch(best, null)
                         else -> actions.searchWeb(viewModel.query.trim())
                     }
                 },
@@ -291,7 +292,7 @@ private fun List<AppEntry>.withMoved(key: String, slot: Int): List<AppEntry> {
 private fun PinnedApps(
     apps: List<AppEntry>,
     fit: TopFit,
-    onLaunch: (AppEntry) -> Unit,
+    onLaunch: (AppEntry, Rect?) -> Unit,
     onMenu: (AppEntry) -> Unit,
     onDrag: () -> Unit,
     onOrder: (List<String>) -> Unit,

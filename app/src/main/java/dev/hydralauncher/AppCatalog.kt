@@ -10,7 +10,6 @@ import android.content.pm.LauncherApps
 import android.content.pm.LauncherApps.ShortcutQuery
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.UserHandle
@@ -20,6 +19,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.net.toUri
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -154,8 +155,8 @@ class AppCatalog(private val context: Context) {
     /** The phone, messaging, browser and camera apps, as far as they exist. */
     fun suggestedPins(apps: List<AppEntry>): List<String> = listOf(
         Intent(Intent.ACTION_DIAL),
-        Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")),
+        Intent(Intent.ACTION_SENDTO, "smsto:".toUri()),
+        Intent(Intent.ACTION_VIEW, "https://example.com".toUri()),
         Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
     ).mapNotNull { intent ->
         val packageName = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
@@ -195,7 +196,7 @@ class AppCatalog(private val context: Context) {
     private fun loadIcon(key: String, icon: (density: Int) -> Drawable?): ImageBitmap {
         val metrics = context.resources.displayMetrics
         val size = (ICON_DP * metrics.density).toInt()
-        val drawable = icon(metrics.densityDpi) ?: ColorDrawable(android.graphics.Color.GRAY)
+        val drawable = icon(metrics.densityDpi) ?: android.graphics.Color.GRAY.toDrawable()
         val bitmap = drawable.toBitmap(size, size, Bitmap.Config.ARGB_8888)
         return bitmap.asImageBitmap().also { icons[key] = it }
     }

@@ -469,6 +469,37 @@ class OneScreenTest {
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
     }
 
+    @Test
+    @Config(qualifiers = "ja-w411dp-h850dp-xhdpi")
+    fun hidingAndUnpinningCanBeUndone() {
+        open(apps = 30, pins = 5, widgets = 0)
+        val pins = { withViewModel { model -> model.pinned.map(AppEntry::label) } }
+        val before = pins()
+        compose.onNodeWithText("Camera").performTouchInput { longClick() }
+        compose.onNodeWithText("ピン留めを外す").performClick()
+        compose.waitForIdle()
+        assertEquals(before - "Camera", pins())
+        compose.onNodeWithText("元に戻す").performClick()
+        compose.waitForIdle()
+        assertEquals("It returns to its old place", before, pins())
+
+        compose.onNodeWithText("Maps").performTouchInput { longClick() }
+        compose.onNodeWithText("隠す").performClick()
+        compose.waitForIdle()
+        save("undo")
+        assertOneScreen(29)
+        compose.onNodeWithText("元に戻す").performClick()
+        compose.waitForIdle()
+        assertOneScreen(30)
+
+        withViewModel { it.hide(it.visible.first().key) }
+        compose.onNodeWithText("元に戻す").assertExists()
+        compose.mainClock.advanceTimeBy(7_000)
+        compose.waitForIdle()
+        compose.onNodeWithText("元に戻す").assertDoesNotExist()
+        assertOneScreen(29)
+    }
+
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [PinnedShortcuts::class])

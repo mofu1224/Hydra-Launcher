@@ -2,7 +2,6 @@ package dev.hydralauncher
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.pm.LauncherApps
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +71,7 @@ fun SheetHost(sheet: Sheet, viewModel: LauncherViewModel, widgets: WidgetControl
         }
         Sheet.Settings -> SettingsSheet(viewModel, widgets, actions, close)
         Sheet.WidgetPicker -> WidgetPicker(viewModel, widgets, close)
+        Sheet.IconPicker -> IconPicker(viewModel, close)
         is Sheet.AddItem -> AddItem(sheet.request, viewModel, widgets, actions, close)
         is Sheet.Rename -> {
             val app = viewModel.app(sheet.key)
@@ -226,6 +225,15 @@ private fun SettingsSheet(
                 onSelect = { viewModel.setDark(it) },
             )
         }
+        item {
+            val current = when (val style = preferences.icons) {
+                IconStyle.Original -> stringResource(R.string.icons_original)
+                IconStyle.Monochrome -> stringResource(R.string.icons_monochrome)
+                is IconStyle.Pack -> remember(style) { IconPack.label(context, style.packageName) }
+                    ?: stringResource(R.string.icons_original)
+            }
+            SheetRow(stringResource(R.string.icons), detail = current) { viewModel.sheet = Sheet.IconPicker }
+        }
         item { Divider() }
         item { SectionTitle(stringResource(R.string.widgets), stringResource(R.string.widget_limit, MAX_WIDGETS)) }
         items(preferences.widgets) { id ->
@@ -264,6 +272,38 @@ private fun SettingsSheet(
         }
         items(hidden, key = AppEntry::key) { app ->
             SheetRow(app.label, icon = app.icon, detail = stringResource(R.string.show_again)) { viewModel.unhide(app.key) }
+        }
+    }
+}
+
+@Composable
+private fun IconPicker(viewModel: LauncherViewModel, close: () -> Unit) {
+    val context = LocalContext.current
+    val packs by produceState<List<IconPack.Info>?>(null) {
+        value = withContext(Dispatchers.IO) { IconPack.installed(context) }
+    }
+    val current = viewModel.preferences.icons
+    @Composable
+    fun Option(style: IconStyle, name: String) {
+        val selected = style == current
+        SheetRow(name, detail = if (selected) stringResource(R.string.in_use) else null) {
+            close()
+            viewModel.setIcons(style)
+        }
+    }
+    SheetFrame(stringResource(R.string.icons), close) {
+        item { Option(IconStyle.Original, stringResource(R.string.icons_original)) }
+        item { Option(IconStyle.Monochrome, stringResource(R.string.icons_monochrome)) }
+        items(packs.orEmpty(), key = { it.packageName }) { Option(IconStyle.Pack(it.packageName), it.label) }
+        if (packs?.isEmpty() == true) {
+            item {
+                Label(
+                    stringResource(R.string.no_icon_packs),
+                    Modifier.padding(16.dp),
+                    color = LocalPalette.current.muted,
+                    maxLines = 3,
+                )
+            }
         }
     }
 }
@@ -318,7 +358,7 @@ private fun <T> Choice(title: String, options: List<Pair<T, Int>>, selected: T, 
 }
 
 @Composable
-private fun SheetFrame(title: String, onClose: () -> Unit, icon: ImageBitmap? = null, content: LazyListScope.() -> Unit) {
+private fun SheetFrame(title: String, onClose: () -> Unit, icon: AppIcon? = null, content: LazyListScope.() -> Unit) {
     val palette = LocalPalette.current
     val close by rememberUpdatedState(onClose)
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -340,7 +380,7 @@ private fun SheetFrame(title: String, onClose: () -> Unit, icon: ImageBitmap? = 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (icon != null) {
-                        Image(icon, contentDescription = null, Modifier.size(32.dp))
+                        AppImage(icon, Modifier.size(32.dp))
                         Spacer(Modifier.width(12.dp))
                     }
                     Label(title, Modifier.weight(1f).semantics { heading() }, size = 16.sp, weight = FontWeight.Bold)
@@ -365,7 +405,7 @@ private fun SectionTitle(text: String, detail: String? = null) = Column(
 }
 
 @Composable
-private fun SheetRow(text: String, icon: ImageBitmap? = null, detail: String? = null, onClick: () -> Unit) {
+private fun SheetRow(text: String, icon: AppIcon? = null, detail: String? = null, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -375,7 +415,7 @@ private fun SheetRow(text: String, icon: ImageBitmap? = null, detail: String? = 
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Image(icon, contentDescription = null, Modifier.size(28.dp))
+        if (icon != null) AppImage(icon, Modifier.size(28.dp))
         Label(text, Modifier.weight(1f), size = 14.sp, maxLines = 2)
         if (detail != null) Label(detail, size = 12.sp, color = LocalPalette.current.muted)
     }

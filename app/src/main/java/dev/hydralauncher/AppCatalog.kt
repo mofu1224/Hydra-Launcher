@@ -10,12 +10,13 @@ import android.content.pm.LauncherApps
 import android.content.pm.LauncherApps.ShortcutQuery
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.provider.MediaStore
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -40,7 +41,7 @@ data class AppEntry(
     val terms: SearchTerms,
     val component: ComponentName,
     val user: UserHandle,
-    val icon: ImageBitmap?,
+    val icon: AppIcon?,
     /** Set for something another app added to the home screen; null for an app itself. */
     val shortcut: ShortcutInfo? = null,
 ) {
@@ -62,7 +63,16 @@ private const val SHORTCUT_MARK = "shortcut:"
 class AppCatalog(private val context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
-    private val icons = ConcurrentHashMap<String, ImageBitmap>()
+    private val icons = ConcurrentHashMap<String, AppIcon>()
+
+    /** What [icons] was drawn with. Only [load] changes these. */
+    @Volatile
+    private var style: IconStyle? = null
+    private var pack: IconPack? = null
+
+    /** Set when the icon pack itself was installed, updated or removed. */
+    @Volatile
+    private var packChanged = false
 
     @Volatile
     private var shortcutPackages = emptySet<String>()
@@ -71,6 +81,7 @@ class AppCatalog(private val context: Context) {
     fun changes(): Flow<Unit> = callbackFlow {
         fun changed(vararg packages: String) {
             packages.forEach { name -> icons.keys.removeIf { it.startsWith("$name/") } }
+            if ((style as? IconStyle.Pack)?.packageName in packages) packChanged = true
             trySend(Unit)
         }
         val callback = object : LauncherApps.Callback() {
@@ -105,19 +116,33 @@ class AppCatalog(private val context: Context) {
         }
     }.conflate()
 
-    /** Reports the list as soon as labels are known, then again once every icon is loaded. */
-    suspend fun load(onResult: (List<AppEntry>) -> Unit) {
+    /**
+     * Reports the list as soon as labels are known, then again once every icon is loaded.
+     * After a change of [iconStyle] it reports only once, so the old icons stay up until the new ones are ready.
+     */
+    suspend fun load(iconStyle: IconStyle, onResult: (List<AppEntry>) -> Unit) {
+        val restyled = style != null && (style != iconStyle || packChanged)
         val found = withContext(Dispatchers.IO) {
+            if (style != iconStyle || packChanged) {
+                packChanged = false
+                style = iconStyle
+                pack = (iconStyle as? IconStyle.Pack)?.let { IconPack.open(context, it.packageName) }
+                icons.clear()
+            }
             val apps = launcherApps.profiles
                 .flatMap { user -> launcherApps.getActivityList(null, user) }
                 .filter { it.componentName.packageName != context.packageName }
-                .map { info -> Found(info.toEntry()) { info.getBadgedIcon(it) } }
+                .map { info -> Found(info.toEntry()) { size, density -> info.styledIcon(size, density) } }
             val shortcuts = launcherApps.profiles.flatMap { pinnedShortcuts(it) }
-                .map { info -> Found(info.toEntry()) { launcherApps.getShortcutBadgedIconDrawable(info, it) } }
+                .map { info ->
+                    Found(info.toEntry()) { size, density ->
+                        plainIcon(launcherApps.getShortcutBadgedIconDrawable(info, density), size)
+                    }
+                }
             shortcutPackages = shortcuts.mapTo(HashSet()) { it.entry.component.packageName }
             (apps + shortcuts).sortedWith(compareBy(appOrder(), Found::entry))
         }
-        onResult(found.map { it.entry })
+        if (!restyled) onResult(found.map { it.entry })
         val complete = coroutineScope {
             found.map { (entry, icon) ->
                 async(Dispatchers.IO) { entry.copy(icon = entry.icon ?: loadIcon(entry.key, icon)) }
@@ -126,7 +151,7 @@ class AppCatalog(private val context: Context) {
         onResult(complete)
     }
 
-    private data class Found(val entry: AppEntry, val icon: (density: Int) -> Drawable?)
+    private data class Found(val entry: AppEntry, val icon: (size: Int, density: Int) -> AppIcon)
 
     /** Android keeps the list of pinned shortcuts, and only shows it to the default home app. */
     private fun pinnedShortcuts(user: UserHandle, packageName: String? = null): List<ShortcutInfo> {
@@ -193,11 +218,25 @@ class AppCatalog(private val context: Context) {
         )
     }
 
-    private fun loadIcon(key: String, icon: (density: Int) -> Drawable?): ImageBitmap {
+    private fun loadIcon(key: String, icon: (size: Int, density: Int) -> AppIcon): AppIcon {
         val metrics = context.resources.displayMetrics
-        val size = (ICON_DP * metrics.density).toInt()
-        val drawable = icon(metrics.densityDpi) ?: android.graphics.Color.GRAY.toDrawable()
-        val bitmap = drawable.toBitmap(size, size, Bitmap.Config.ARGB_8888)
-        return bitmap.asImageBitmap().also { icons[key] = it }
+        return icon((ICON_DP * metrics.density).toInt(), metrics.densityDpi).also { icons[key] = it }
+    }
+
+    private fun LauncherActivityInfo.styledIcon(size: Int, density: Int): AppIcon {
+        pack?.icon(componentName, density)?.let {
+            return plainIcon(context.packageManager.getUserBadgedIcon(it, user), size)
+        }
+        // A tint would turn the badge of a work app into a blob, so those only lose their color.
+        if (style == IconStyle.Monochrome && user == Process.myUserHandle()) {
+            symbolIcon(getIcon(density), size)?.let { return it }
+        }
+        return plainIcon(getBadgedIcon(density), size)
+    }
+
+    private fun plainIcon(drawable: Drawable?, size: Int): AppIcon {
+        val source = drawable ?: Color.GRAY.toDrawable()
+        if (style == IconStyle.Monochrome) return grayIcon(source, size)
+        return AppIcon(source.toBitmap(size, size, Bitmap.Config.ARGB_8888).asImageBitmap())
     }
 }

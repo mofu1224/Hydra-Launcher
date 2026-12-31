@@ -21,6 +21,7 @@ data class Preferences(
     val names: Map<String, String> = emptyMap(),
     val widgets: List<Int> = emptyList(),
     val widgetHeight: WidgetHeight = WidgetHeight.MEDIUM,
+    val icons: IconStyle = IconStyle.Original,
 )
 
 /** Usage after opening [key] once more. */
@@ -44,6 +45,7 @@ class PreferenceStore(context: Context) {
             .putString("names", next.names.toLines())
             .putString("widgets", next.widgets.joinToString("\n"))
             .putString("widgetHeight", next.widgetHeight.name)
+            .putString("icons", next.icons.id)
         if (next.dark == null) editor.remove("dark") else editor.putBoolean("dark", next.dark)
         if (!editor.commit()) return false
         current = next
@@ -76,5 +78,6 @@ class PreferenceStore(context: Context) {
         widgets = lines("widgets").orEmpty().mapNotNull(String::toIntOrNull),
         widgetHeight = WidgetHeight.entries.firstOrNull { it.name == file.getString("widgetHeight", null) }
             ?: WidgetHeight.MEDIUM,
+        icons = IconStyle.of(file.getString("icons", null)),
     )
 }

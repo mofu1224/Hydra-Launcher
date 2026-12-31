@@ -1,7 +1,6 @@
 package dev.hydralauncher
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -111,7 +110,7 @@ fun AppCell(
             if (app.icon == null) {
                 Spacer(Modifier.fillMaxSize().background(palette.soft, SheetShape))
             } else {
-                Image(app.icon, contentDescription = null, Modifier.fillMaxSize())
+                AppImage(app.icon, Modifier.fillMaxSize())
             }
             if (notified) {
                 Spacer(

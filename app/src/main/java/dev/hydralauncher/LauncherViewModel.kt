@@ -24,6 +24,7 @@ sealed interface Sheet {
     data class Rename(val key: String) : Sheet
     class AddItem(val request: LauncherApps.PinItemRequest) : Sheet
     data object WidgetPicker : Sheet
+    data object IconPicker : Sheet
 }
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -85,7 +86,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             merge(catalog.changes(), refresh).onStart { emit(Unit) }.collect {
-                catalog.load { found = it }
+                catalog.load(preferences.icons) { found = it }
                 if (preferences.pinned == null) {
                     save { it.copy(pinned = catalog.suggestedPins(installed.orEmpty())) }
                 }
@@ -168,6 +169,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun hide(key: String) = save { it.copy(hidden = it.hidden + key) }
 
     fun unhide(key: String) = save { it.copy(hidden = it.hidden - key) }
+
+    fun setIcons(style: IconStyle) {
+        if (save { it.copy(icons = style) }) reload()
+    }
 
     fun setWidgetHeight(height: WidgetHeight) = save { it.copy(widgetHeight = height) }
 

@@ -58,4 +58,9 @@
     <string name="save">Save</string>
     <string name="original_name">Use original name</string>
     <string name="widgets_full">There is room for %1$d widgets. Remove one in settings first.</string>
+    <string name="icons">Icons</string>
+    <string name="icons_original">Original</string>
+    <string name="icons_monochrome">Monochrome</string>
+    <string name="in_use">Selected</string>
+    <string name="no_icon_packs">Icon packs you install will appear here.</string>
 </resources>

@@ -13,11 +13,10 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 
-class AppShortcut(val info: ShortcutInfo, val label: String, val icon: ImageBitmap?)
+class AppShortcut(val info: ShortcutInfo, val label: String, val icon: AppIcon?)
 
 /** Everything that hands control to another app. Failures are reported, never thrown. */
 class SystemActions(private val context: Context, private val onError: (Int) -> Unit) {
@@ -76,11 +75,11 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
         }
     }
 
-    fun shortcutIcon(shortcut: ShortcutInfo): ImageBitmap? {
+    fun shortcutIcon(shortcut: ShortcutInfo): AppIcon? {
         val metrics = context.resources.displayMetrics
         val size = (32 * metrics.density).toInt()
         return try {
-            launcherApps.getShortcutIconDrawable(shortcut, metrics.densityDpi)?.toBitmap(size, size)?.asImageBitmap()
+            launcherApps.getShortcutIconDrawable(shortcut, metrics.densityDpi)?.let { AppIcon(it.toBitmap(size, size).asImageBitmap()) }
         } catch (_: SecurityException) {
             null
         } catch (_: IllegalStateException) {

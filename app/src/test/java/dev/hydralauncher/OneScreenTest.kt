@@ -410,6 +410,22 @@ class OneScreenTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun choosingAnIconStyleRedrawsEveryApp() {
+        open(apps = 20, pins = 5, widgets = 0)
+        val icons = { withViewModel { model -> model.visible.map { it.icon } } }
+        compose.waitUntil(20_000) { icons().none { it == null } }
+        val before = icons()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Icons").performClick()
+        compose.onNodeWithText("Monochrome").performClick()
+        compose.waitUntil(20_000) { icons().zip(before).none { (now, then) -> now === then } }
+        assertTrue("The old icons stay until the new ones are ready", icons().none { it == null })
+        assertEquals(IconStyle.Monochrome, PreferenceStore(app).current.icons)
+        assertOneScreen(20)
+    }
+
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [PinnedShortcuts::class])

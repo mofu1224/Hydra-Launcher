@@ -76,4 +76,7 @@
     <string name="open_battery">電池の使用状況を開く</string>
     <string name="error_notifications">通知を開けませんでした</string>
     <string name="frequent_apps">よく使うアプリ</string>
+    <string name="undo">元に戻す</string>
+    <string name="unpinned">「%1$s」のピン留めを外しました</string>
+    <string name="app_hidden">「%1$s」を隠しました</string>
 </resources>

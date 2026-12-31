@@ -31,6 +31,9 @@ sealed interface Sheet {
     data object IconPicker : Sheet
 }
 
+/** A change just made, and how to take it back. */
+class Undo(val text: String, val restore: () -> Unit)
+
 private const val MAX_FREQUENT = 10
 
 fun cleanName(name: String) = name.replace(Regex("\\s+"), " ").trim()
@@ -56,6 +59,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var section by mutableStateOf<String?>(null)
         private set
     var sheet by mutableStateOf<Sheet?>(null)
+
+    var undo by mutableStateOf<Undo?>(null)
+        private set
 
     /** Counts returns to the plain home screen, so the search box knows when to let go of focus. */
     var resets by mutableIntStateOf(0)
@@ -129,6 +135,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun search(text: String) {
         if (query.isEmpty()) usage = store.usage
+        undo = null
         query = text
         section = null
     }
@@ -142,6 +149,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         query = ""
         section = null
         sheet = null
+        undo = null
         usage = store.usage
         resets++
     }
@@ -156,7 +164,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun unpin(key: String) = save { it.copy(pinned = it.pinned.orEmpty() - key) }
+    fun unpin(key: String) {
+        val place = preferences.pinned.orEmpty().indexOf(key)
+        if (place < 0) return
+        offerUndo(R.string.unpinned, key, change = { it.copy(pinned = it.pinned.orEmpty() - key) }) {
+            val others = it.pinned.orEmpty() - key
+            it.copy(pinned = others.take(place) + key + others.drop(place))
+        }
+    }
 
     fun movePin(key: String, offset: Int) {
         val keys = pinned.map(AppEntry::key)
@@ -180,7 +195,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (section !in sections) section = null
     }
 
-    fun hide(key: String) = save { it.copy(hidden = it.hidden + key) }
+    fun hide(key: String) =
+        offerUndo(R.string.app_hidden, key, change = { it.copy(hidden = it.hidden + key) }) { it.copy(hidden = it.hidden - key) }
+
+    private fun offerUndo(@StringRes text: Int, key: String, change: (Preferences) -> Preferences, back: (Preferences) -> Preferences) {
+        val name = app(key)?.label ?: return
+        if (save(change)) undo = Undo(getApplication<Application>().getString(text, name)) { save(back) }
+    }
+
+    fun dismissUndo() {
+        undo = null
+    }
 
     fun unhide(key: String) = save { it.copy(hidden = it.hidden - key) }
 

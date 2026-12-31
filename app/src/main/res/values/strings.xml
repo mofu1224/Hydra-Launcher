@@ -76,4 +76,7 @@
     <string name="open_battery">Open battery usage</string>
     <string name="error_notifications">Couldn’t open notifications</string>
     <string name="frequent_apps">Often used</string>
+    <string name="undo">Undo</string>
+    <string name="unpinned">Unpinned “%1$s”</string>
+    <string name="app_hidden">“%1$s” is hidden</string>
 </resources>

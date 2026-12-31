@@ -55,14 +55,17 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -75,8 +78,10 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 
 private const val FIELD_TITLE = 16f
+private const val UNDO_MILLIS = 6_000L
 
 /** Room for a narrowed-down section, even when there are only a few apps. */
 private const val MIN_FIELD = 200f
@@ -185,27 +190,31 @@ fun HomeScreen(
         }
     }
     val searchBar: @Composable () -> Unit = {
-        SearchBar(
-            focus = searchFocus,
-            query = viewModel.query,
-            section = viewModel.section,
-            onQueryChange = viewModel::search,
-            onClear = viewModel::reset,
-            onSubmit = {
-                val best = viewModel.field.firstOrNull()
-                when {
-                    viewModel.query.isBlank() -> focus.clearFocus()
-                    best != null -> launch(best)
-                    else -> actions.searchWeb(viewModel.query.trim())
-                }
-            },
-        )
+        Box {
+            SearchBar(
+                focus = searchFocus,
+                query = viewModel.query,
+                section = viewModel.section,
+                onQueryChange = viewModel::search,
+                onClear = viewModel::reset,
+                onSubmit = {
+                    val best = viewModel.field.firstOrNull()
+                    when {
+                        viewModel.query.isBlank() -> focus.clearFocus()
+                        best != null -> launch(best)
+                        else -> actions.searchWeb(viewModel.query.trim())
+                    }
+                },
+            )
+            viewModel.undo?.let { UndoBar(it, viewModel::dismissUndo, Modifier.matchParentSize()) }
+        }
     }
 
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
     val frame = Modifier.fillMaxSize()
         .verticalSwipes(
             onUp = {
+                viewModel.dismissUndo()
                 searchFocus.requestFocus()
                 // The search box can still have focus from before, with the keyboard closed.
                 keyboard?.show()
@@ -423,6 +432,37 @@ private fun SlabAction(text: String, onClick: () -> Unit) {
         }
     }
 }
+
+/** Covers the search box for a moment: nothing moves, and no app is hidden behind it. */
+@Composable
+private fun UndoBar(undo: Undo, onDone: () -> Unit, modifier: Modifier) {
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(undo) {
+        delay(accessibility?.calculateRecommendedTimeoutMillis(UNDO_MILLIS, containsControls = true) ?: UNDO_MILLIS)
+        onDone()
+    }
+    val press = remember { MutableInteractionSource() }
+    val palette = LocalPalette.current
+    OnDock {
+        Row(
+            modifier.background(palette.dock, BarShape).clip(BarShape).pointerInput(Unit) { },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Label(
+                undo.text,
+                Modifier.weight(1f).padding(horizontal = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                size = 14.sp,
+                maxLines = 2,
+            )
+            Box(
+                Modifier.fillMaxHeight().background(palette.accent).interactive(press)
+                    .clickable(press, null, role = Role.Button) { onDone(); undo.restore() }.padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) { Label(stringResource(R.string.undo), size = 14.sp, weight = FontWeight.Bold, color = palette.onAccent) }
+        }
+    }
+}
+
 @Composable
 private fun SearchBar(
     focus: FocusRequester,

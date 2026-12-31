@@ -81,6 +81,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 起動して **既定のホームに設定** を押し、一覧からHydraを選びます。元のホームに戻すときも、同じ画面で選び直します。
 
+## ライセンス
+
+[GNU General Public License v3.0](LICENSE)で公開しています。同梱しているフォントは、次のとおり別のライセンスです。
+
 ## 同梱しているフォント
 
 数字と見出しに [Saira](https://github.com/Omnibus-Type/Saira)（SIL Open Font License 1.1）の英数字だけを取り出して使っています。ライセンス全文は `app/src/main/assets/licenses/Saira-OFL.txt` にあり、APKにも含まれます。

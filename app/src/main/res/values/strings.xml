@@ -71,4 +71,7 @@
     <string name="settings_loaded">Settings loaded</string>
     <string name="error_settings_save">Couldn’t save the file</string>
     <string name="error_settings_load">This file has no settings Hydra can read</string>
+    <string name="apps">Apps</string>
+    <string name="search_results">Results</string>
+    <string name="open_battery">Open battery usage</string>
 </resources>

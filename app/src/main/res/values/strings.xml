@@ -63,4 +63,12 @@
     <string name="icons_monochrome">Monochrome</string>
     <string name="in_use">Selected</string>
     <string name="no_icon_packs">Icon packs you install will appear here.</string>
+    <string name="settings_file">Move to another phone</string>
+    <string name="settings_file_detail">Everything except widgets</string>
+    <string name="save_settings">Save settings to a file</string>
+    <string name="load_settings">Load settings from a file</string>
+    <string name="settings_saved">Settings saved</string>
+    <string name="settings_loaded">Settings loaded</string>
+    <string name="error_settings_save">Couldn’t save the file</string>
+    <string name="error_settings_load">This file has no settings Hydra can read</string>
 </resources>

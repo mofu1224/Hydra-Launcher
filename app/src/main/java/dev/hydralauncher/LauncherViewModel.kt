@@ -2,6 +2,7 @@ package dev.hydralauncher
 
 import android.app.Application
 import android.content.pm.LauncherApps
+import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.derivedStateOf
@@ -11,11 +12,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Panels open over the home screen; nothing in the launcher navigates away from it. */
 sealed interface Sheet {
@@ -26,6 +30,8 @@ sealed interface Sheet {
     data object WidgetPicker : Sheet
     data object IconPicker : Sheet
 }
+
+fun cleanName(name: String) = name.replace(Regex("\\s+"), " ").trim()
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
     private val catalog = AppCatalog(application)
@@ -160,7 +166,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** A blank name, or the one the app came with, removes the custom name. */
     fun rename(key: String, name: String) {
-        val clean = name.replace(Regex("\\s+"), " ").trim()
+        val clean = cleanName(name)
         val original = found?.firstOrNull { it.key == key }?.label
         save { it.copy(names = if (clean.isEmpty() || clean == original) it.names - key else it.names + (key to clean)) }
         if (section !in sections) section = null
@@ -179,6 +185,49 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun addWidget(id: Int) = save { it.copy(widgets = it.widgets + id) }
 
     fun removeWidget(id: Int) = save { it.copy(widgets = it.widgets - id) }
+
+    fun saveSettings(target: Uri) {
+        val text = preferences.toFile()
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                attempt {
+                    // "wt" also cuts off what is left of a longer file being replaced.
+                    resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray()) }
+                }
+            }
+            toast(if (saved == null) R.string.error_settings_save else R.string.settings_saved)
+        }
+    }
+
+    fun loadSettings(source: Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                attempt { resolver.openInputStream(source)?.use(::readSettingsText) }
+            }
+            val loaded = text?.let(preferences::withFile)
+            if (loaded == null) {
+                toast(R.string.error_settings_load)
+            } else if (save { loaded }) {
+                reload()
+                toast(R.string.settings_loaded)
+            }
+        }
+    }
+
+    private val resolver get() = getApplication<Application>().contentResolver
+
+    /** File providers are other apps, and can fail in any of these ways. */
+    private fun <T> attempt(action: () -> T?): T? = try {
+        action()
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    }
 
     private fun save(change: (Preferences) -> Preferences): Boolean =
         store.update(change).also { saved -> if (!saved) toast(R.string.error_save) }

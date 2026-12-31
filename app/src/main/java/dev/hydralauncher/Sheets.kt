@@ -62,14 +62,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SheetHost(sheet: Sheet, viewModel: LauncherViewModel, widgets: WidgetController, actions: SystemActions) {
+fun SheetHost(
+    sheet: Sheet,
+    viewModel: LauncherViewModel,
+    widgets: WidgetController,
+    actions: SystemActions,
+    settingsFile: SettingsFile,
+) {
     val close = { viewModel.sheet = null }
     when (sheet) {
         is Sheet.AppMenu -> {
             val app = viewModel.app(sheet.key)
             if (app == null) LaunchedEffect(sheet) { close() } else AppMenu(app, viewModel, actions, close)
         }
-        Sheet.Settings -> SettingsSheet(viewModel, widgets, actions, close)
+        Sheet.Settings -> SettingsSheet(viewModel, widgets, actions, settingsFile, close)
         Sheet.WidgetPicker -> WidgetPicker(viewModel, widgets, close)
         Sheet.IconPicker -> IconPicker(viewModel, close)
         is Sheet.AddItem -> AddItem(sheet.request, viewModel, widgets, actions, close)
@@ -201,6 +207,7 @@ private fun SettingsSheet(
     viewModel: LauncherViewModel,
     widgets: WidgetController,
     actions: SystemActions,
+    settingsFile: SettingsFile,
     close: () -> Unit,
 ) {
     val preferences = viewModel.preferences
@@ -273,6 +280,10 @@ private fun SettingsSheet(
         items(hidden, key = AppEntry::key) { app ->
             SheetRow(app.label, icon = app.icon, detail = stringResource(R.string.show_again)) { viewModel.unhide(app.key) }
         }
+        item { Divider() }
+        item { SectionTitle(stringResource(R.string.settings_file), stringResource(R.string.settings_file_detail)) }
+        item { SheetRow(stringResource(R.string.save_settings)) { close(); settingsFile.save() } }
+        item { SheetRow(stringResource(R.string.load_settings)) { close(); settingsFile.load() } }
     }
 }
 

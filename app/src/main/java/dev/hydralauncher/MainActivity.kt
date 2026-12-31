@@ -22,12 +22,14 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LauncherViewModel by viewModels()
     private lateinit var widgets: WidgetController
     private lateinit var actions: SystemActions
+    private lateinit var settingsFile: SettingsFile
     private var isDefaultHome by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         widgets = WidgetController(this, viewModel)
         actions = SystemActions(this, viewModel::toast)
+        settingsFile = SettingsFile(this, viewModel)
         isDefaultHome = actions.isDefaultHome()
         viewModel.onLocale(Locale.getDefault())
         if (savedInstanceState == null) showPinRequest(intent)
@@ -47,7 +49,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = isDefaultHome || viewModel.isFiltering) { viewModel.reset() }
             ReportDrawnWhen { viewModel.loaded }
             HydraTheme(palette) {
-                HomeScreen(viewModel, widgets, actions, dark, isDefaultHome)
+                HomeScreen(viewModel, widgets, actions, settingsFile, dark, isDefaultHome)
             }
         }
     }

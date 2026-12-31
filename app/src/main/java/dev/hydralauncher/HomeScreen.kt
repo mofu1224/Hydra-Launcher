@@ -76,6 +76,7 @@ fun HomeScreen(
     viewModel: LauncherViewModel,
     widgets: WidgetController,
     actions: SystemActions,
+    settingsFile: SettingsFile,
     dark: Boolean,
     isDefaultHome: Boolean,
 ) {
@@ -205,7 +206,7 @@ fun HomeScreen(
         }
     }
 
-    viewModel.sheet?.let { SheetHost(it, viewModel, widgets, actions) }
+    viewModel.sheet?.let { SheetHost(it, viewModel, widgets, actions, settingsFile) }
 }
 
 private data class PinDrag(val key: String, val position: Offset)

@@ -172,6 +172,7 @@ fun HomeScreen(
             } else {
                 AppField(
                     apps = field,
+                    fresh = viewModel.fresh,
                     filter = viewModel.section ?: viewModel.query,
                     allowOverview = frequent == null && viewModel.section == null && viewModel.query.isEmpty(),
                     markFirst = viewModel.query.isNotBlank(),

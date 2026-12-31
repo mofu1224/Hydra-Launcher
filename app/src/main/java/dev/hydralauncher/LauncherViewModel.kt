@@ -35,6 +35,13 @@ sealed interface Sheet {
 class Undo(val text: String, val restore: () -> Unit)
 
 private const val MAX_FREQUENT = 10
+private const val NEW_MILLIS = 3 * 24 * 60 * 60 * 1000L
+
+/**
+ * Whether an app installed at [installed] still counts as new. What was there before Hydra ([since]) doesn't:
+ * on a phone that was just set up, that would be everything.
+ */
+fun isNew(installed: Long, since: Long, now: Long) = installed > since && now - installed in 0..NEW_MILLIS
 
 fun cleanName(name: String) = name.replace(Regex("\\s+"), " ").trim()
 
@@ -100,6 +107,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** What to offer before anything is typed: the apps opened most, pinned or not. */
     val frequent by derivedStateOf {
         visible.filter { it.key in usage }.sortedByDescending { usage[it.key] }.take(MAX_FREQUENT)
+    }
+
+    private val since = application.packageManager.getPackageInfo(application.packageName, 0).firstInstallTime
+
+    /** Keys of apps installed lately and not opened from here yet. */
+    val fresh by derivedStateOf {
+        val now = System.currentTimeMillis()
+        visible.filter { it.key !in usage && isNew(it.installed, since, now) }.mapTo(HashSet(), AppEntry::key)
     }
 
     init {

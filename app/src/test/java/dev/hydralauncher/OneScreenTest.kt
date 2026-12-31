@@ -12,6 +12,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageInfo
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -48,6 +49,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -498,6 +500,39 @@ class OneScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("元に戻す").assertDoesNotExist()
         assertOneScreen(29)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun aNewAppIsMarkedUntilItIsOpened() {
+        val marked = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "New")
+        // All test apps share a package; Hydra itself was installed at the dawn of time.
+        shadowOf(app.packageManager).installPackage(
+            PackageInfo().apply {
+                packageName = "test.app"
+                firstInstallTime = System.currentTimeMillis() - 60_000
+                applicationInfo = ApplicationInfo().apply { packageName = "test.app" }
+            },
+        )
+        open(apps = 90, pins = 5, widgets = 0)
+        compose.onAllNodes(marked).assertCountEquals(85)
+        save("new-apps")
+        assertOneScreen(90)
+        withViewModel { model ->
+            model.recordLaunch(model.visible.first { it.label == "Maps" })
+            model.reset()
+        }
+        compose.waitForIdle()
+        compose.onAllNodes(marked).assertCountEquals(84)
+    }
+
+    @Test
+    fun onlyAppsInstalledLatelyAreNew() {
+        val day = 24 * 60 * 60 * 1000L
+        assertTrue(isNew(installed = 10 * day, since = day, now = 11 * day))
+        assertFalse("Old", isNew(installed = 10 * day, since = day, now = 14 * day))
+        assertFalse("Older than Hydra", isNew(installed = day, since = day, now = 2 * day))
+        assertFalse("The clock was set back", isNew(installed = 10 * day, since = day, now = 9 * day))
     }
 
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */

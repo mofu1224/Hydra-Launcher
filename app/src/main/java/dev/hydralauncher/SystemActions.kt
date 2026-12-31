@@ -1,5 +1,6 @@
 package dev.hydralauncher
 
+import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -92,6 +93,17 @@ class SystemActions(private val context: Context, private val onError: (Int) -> 
     }
 
     fun openNotificationAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
+    /** Android offers no public way to do this, but has kept this one working for home apps. */
+    @SuppressLint("PrivateApi", "WrongConstant")
+    fun openNotifications() {
+        try {
+            Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel")
+                .invoke(context.getSystemService("statusbar"))
+        } catch (_: ReflectiveOperationException) {
+            onError(R.string.error_notifications)
+        }
+    }
 
     fun openAlarms() = open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
 

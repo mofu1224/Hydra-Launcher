@@ -74,4 +74,5 @@
     <string name="apps">アプリ</string>
     <string name="search_results">検索結果</string>
     <string name="open_battery">電池の使用状況を開く</string>
+    <string name="error_notifications">通知を開けませんでした</string>
 </resources>

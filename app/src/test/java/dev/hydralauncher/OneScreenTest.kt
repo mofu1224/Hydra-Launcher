@@ -17,12 +17,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Process
 import android.os.UserHandle
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -38,6 +41,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -424,6 +428,28 @@ class OneScreenTest {
         assertTrue("The old icons stay until the new ones are ready", icons().none { it == null })
         assertEquals(IconStyle.Monochrome, PreferenceStore(app).current.icons)
         assertOneScreen(20)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun swipingUpSearchesAndSwipingDownGoesBack() {
+        open(apps = 60, pins = 5, widgets = 0)
+        val app = compose.onNodeWithContentDescription("Maps").fetchSemanticsNode().boundsInRoot.center
+        fun swipe(by: Offset) {
+            compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipe(app, app + by, 200) }
+            compose.waitForIdle()
+        }
+        swipe(Offset(300f, -60f))
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
+        swipe(Offset(20f, -300f))
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        assertEquals("The app under the finger stays closed", null, shadowOf(this.app).nextStartedActivity)
+
+        withViewModel { it.showSection("M") }
+        compose.waitForIdle()
+        swipe(Offset(0f, 300f))
+        assertEquals(null, withViewModel { it.section })
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
     }
 
     /** Delivers the request the way Android does when an app calls requestPinShortcut. */

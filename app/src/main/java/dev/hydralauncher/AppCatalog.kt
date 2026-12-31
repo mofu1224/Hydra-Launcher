@@ -44,6 +44,8 @@ data class AppEntry(
     val icon: AppIcon?,
     /** Set for something another app added to the home screen; null for an app itself. */
     val shortcut: ShortcutInfo? = null,
+    /** When the app first arrived on this device, or 0 if unknown. */
+    val installed: Long = 0,
 ) {
     fun named(name: String) = copy(
         label = name,
@@ -199,6 +201,7 @@ class AppCatalog(private val context: Context) {
             component = componentName,
             user = user,
             icon = icons[key],
+            installed = firstInstallTime,
         )
     }
 

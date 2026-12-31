@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -80,6 +81,7 @@ fun AppCell(
     @StringRes clickLabel: Int = R.string.open,
     initial: String? = null,
     first: Boolean = false,
+    fresh: Boolean = false,
     lifted: Boolean = false,
 ) {
     val press = remember { MutableInteractionSource() }
@@ -87,7 +89,10 @@ fun AppCell(
     val notified by remember(app) {
         derivedStateOf { app.shortcut == null && (app.component.packageName to app.user) in NotificationDots.apps }
     }
-    val notifiedText = stringResource(R.string.has_notification)
+    val states = listOfNotNull(
+        if (fresh) stringResource(R.string.new_app) else null,
+        if (notified) stringResource(R.string.has_notification) else null,
+    )
     val firstMark = Modifier.background(palette.soft.copy(alpha = 0.6f)).brackets(palette.text, 12.dp, 2.dp)
     Column(
         modifier
@@ -105,7 +110,7 @@ fun AppCell(
             )
             .semantics {
                 if (!showLabel) contentDescription = app.label
-                if (notified) stateDescription = notifiedText
+                if (states.isNotEmpty()) stateDescription = states.joinToString()
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -120,6 +125,18 @@ fun AppCell(
                 Spacer(
                     Modifier.align(Alignment.TopEnd).size((iconSize * 0.34f).coerceIn(9.dp, 16.dp))
                         .background(palette.accent, DiamondShape).border(1.5.dp, palette.onAccent, DiamondShape),
+                )
+            }
+            if (fresh) {
+                Label(
+                    "NEW",
+                    Modifier.align(Alignment.BottomCenter).wrapContentSize(unbounded = true)
+                        .background(palette.accent, TagShape).border(1.dp, palette.onAccent, TagShape)
+                        .padding(horizontal = 4.dp).clearAndSetSemantics { },
+                    size = with(LocalDensity.current) { (iconSize * 0.22f).coerceIn(7.dp, 11.dp).toSp() },
+                    color = palette.onAccent,
+                    weight = FontWeight.Bold,
+                    font = TechFont,
                 )
             }
             if (initial != null) {
@@ -157,6 +174,7 @@ fun AppCell(
 @Composable
 fun AppField(
     apps: List<AppEntry>,
+    fresh: Set<String>,
     filter: String,
     allowOverview: Boolean,
     markFirst: Boolean,
@@ -202,6 +220,7 @@ fun AppField(
                 // Without names, the initials show where each part of the alphabet begins.
                 initial = app.section.takeIf { filter.isEmpty() && !fit.showLabels && apps.getOrNull(index - 1)?.section != it },
                 first = markFirst && index == 0,
+                fresh = app.key in fresh,
                 clickLabel = if (fit.overview) R.string.enlarge else R.string.open,
             )
         }

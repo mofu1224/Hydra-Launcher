@@ -138,7 +138,9 @@ fun AppCell(
         if (showLabel) {
             Label(
                 app.label,
-                Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 4.dp),
+                // Japanese glyphs come from a taller font, which would lift the icon above its neighbours.
+                Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 4.dp)
+                    .height(with(LocalDensity.current) { LABEL_LINE.toDp() }).wrapContentHeight(unbounded = true),
                 size = LABEL_SIZE,
                 align = TextAlign.Center,
             )

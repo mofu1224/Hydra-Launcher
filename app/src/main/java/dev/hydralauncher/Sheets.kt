@@ -1,0 +1,303 @@
+package dev.hydralauncher
+
+import android.appwidget.AppWidgetProviderInfo
+import android.content.pm.LauncherApps
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun SheetHost(sheet: Sheet, viewModel: LauncherViewModel, widgets: WidgetController, actions: SystemActions) {
+    val close = { viewModel.sheet = null }
+    when (sheet) {
+        is Sheet.AppMenu -> {
+            val app = viewModel.app(sheet.key)
+            if (app == null) LaunchedEffect(sheet) { close() } else AppMenu(app, viewModel, actions, close)
+        }
+        Sheet.Settings -> SettingsSheet(viewModel, widgets, actions, close)
+        Sheet.WidgetPicker -> WidgetPicker(viewModel, widgets, close)
+        is Sheet.AddShortcut -> AddShortcut(sheet.request, viewModel, actions, close)
+    }
+}
+
+@Composable
+private fun AddShortcut(
+    request: LauncherApps.PinItemRequest,
+    viewModel: LauncherViewModel,
+    actions: SystemActions,
+    close: () -> Unit,
+) {
+    val shortcut = request.shortcutInfo ?: return
+    val name = (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString()
+    SheetFrame(name, close, remember(request) { actions.shortcutIcon(shortcut) }) {
+        item {
+            SheetRow(stringResource(R.string.add_shortcut)) {
+                close()
+                actions.accept(request)
+                viewModel.reload()
+            }
+        }
+        item { SheetRow(stringResource(R.string.cancel), onClick = close) }
+    }
+}
+
+@Composable
+private fun AppMenu(app: AppEntry, viewModel: LauncherViewModel, actions: SystemActions, close: () -> Unit) {
+    val shortcuts by produceState(emptyList<AppShortcut>(), app.key) {
+        value = if (app.shortcut != null) emptyList() else withContext(Dispatchers.IO) { actions.shortcuts(app) }
+    }
+    val pins = viewModel.pinned.map(AppEntry::key)
+    val position = pins.indexOf(app.key)
+    SheetFrame(app.label, close, app.icon) {
+        items(shortcuts, key = { it.info.id }) { shortcut ->
+            SheetRow(shortcut.label, icon = shortcut.icon) { close(); actions.launch(shortcut) }
+        }
+        if (shortcuts.isNotEmpty()) item { Divider() }
+        if (position >= 0) {
+            item { SheetRow(stringResource(R.string.unpin)) { close(); viewModel.unpin(app.key) } }
+            // Moving keeps the menu open so an app can go several places at once.
+            if (position > 0) {
+                item { SheetRow(stringResource(R.string.move_earlier)) { viewModel.movePin(app.key, -1) } }
+            }
+            if (position < pins.lastIndex) {
+                item { SheetRow(stringResource(R.string.move_later)) { viewModel.movePin(app.key, 1) } }
+            }
+        } else {
+            item { SheetRow(stringResource(R.string.pin)) { close(); viewModel.pin(app.key) } }
+        }
+        item { SheetRow(stringResource(R.string.hide)) { close(); viewModel.hide(app.key) } }
+        item { SheetRow(stringResource(R.string.app_info)) { close(); actions.showAppInfo(app) } }
+        if (app.shortcut != null) {
+            item { SheetRow(stringResource(R.string.remove_shortcut)) { close(); viewModel.removeShortcut(app) } }
+        } else {
+            item { SheetRow(stringResource(R.string.uninstall)) { close(); actions.uninstall(app) } }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSheet(
+    viewModel: LauncherViewModel,
+    widgets: WidgetController,
+    actions: SystemActions,
+    close: () -> Unit,
+) {
+    val preferences = viewModel.preferences
+    val hidden = viewModel.hidden
+    val context = LocalContext.current
+    val dotsAllowed = remember { NotificationDots.isAllowed(context) }
+    SheetFrame(stringResource(R.string.settings), close) {
+        item { SheetRow(stringResource(R.string.set_default_home)) { close(); actions.openHomeSettings() } }
+        item {
+            val state = stringResource(if (dotsAllowed) R.string.dots_on else R.string.dots_off)
+            SheetRow(stringResource(R.string.notification_dots), detail = state) { close(); actions.openNotificationAccess() }
+        }
+        item {
+            Choice(
+                title = stringResource(R.string.theme),
+                options = listOf(
+                    null to R.string.theme_system,
+                    false to R.string.state_light,
+                    true to R.string.state_dark,
+                ),
+                selected = preferences.dark,
+                onSelect = { viewModel.setDark(it) },
+            )
+        }
+        item { Divider() }
+        item { SectionTitle(stringResource(R.string.widgets), stringResource(R.string.widget_limit, MAX_WIDGETS)) }
+        items(preferences.widgets) { id ->
+            val name = remember(id) { widgets.info(id)?.let(widgets::name) }
+                ?: stringResource(R.string.unavailable_widget)
+            SheetRow(name, detail = stringResource(R.string.remove)) { widgets.remove(id) }
+        }
+        if (preferences.widgets.size < MAX_WIDGETS) {
+            item { SheetRow(stringResource(R.string.add_widget)) { viewModel.sheet = Sheet.WidgetPicker } }
+        }
+        if (preferences.widgets.isNotEmpty()) {
+            item {
+                Choice(
+                    title = stringResource(R.string.widget_height),
+                    options = listOf(
+                        WidgetHeight.SMALL to R.string.height_small,
+                        WidgetHeight.MEDIUM to R.string.height_medium,
+                        WidgetHeight.LARGE to R.string.height_large,
+                    ),
+                    selected = preferences.widgetHeight,
+                    onSelect = { viewModel.setWidgetHeight(it) },
+                )
+            }
+        }
+        item { Divider() }
+        item { SectionTitle(stringResource(R.string.hidden_apps)) }
+        if (hidden.isEmpty()) {
+            item {
+                Label(
+                    stringResource(R.string.no_hidden_apps),
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    color = LocalPalette.current.muted,
+                    maxLines = 3,
+                )
+            }
+        }
+        items(hidden, key = AppEntry::key) { app ->
+            SheetRow(app.label, icon = app.icon, detail = stringResource(R.string.show_again)) { viewModel.unhide(app.key) }
+        }
+    }
+}
+
+private class WidgetChoice(val info: AppWidgetProviderInfo, val name: String, val app: String)
+
+@Composable
+private fun WidgetPicker(viewModel: LauncherViewModel, widgets: WidgetController, close: () -> Unit) {
+    val choices by produceState(emptyList<WidgetChoice>()) {
+        value = withContext(Dispatchers.IO) {
+            widgets.providers().map { WidgetChoice(it, widgets.name(it), widgets.appName(it)) }
+        }
+    }
+    val icons = viewModel.visible.filter { it.shortcut == null }.associate { it.component.packageName to it.icon }
+    SheetFrame(stringResource(R.string.add_widget), close) {
+        items(choices) { choice ->
+            SheetRow(
+                text = choice.name,
+                icon = icons[choice.info.provider.packageName],
+                detail = choice.app.takeIf { it != choice.name },
+            ) {
+                close()
+                widgets.add(choice.info)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> Choice(title: String, options: List<Pair<T, Int>>, selected: T, onSelect: (T) -> Unit) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label(title, Modifier.weight(1f), size = 14.sp)
+        options.forEach { (option, name) ->
+            val press = remember { MutableInteractionSource() }
+            val active = option == selected
+            Box(
+                Modifier.height(42.dp)
+                    .background(if (active) palette.soft else palette.surface, ControlShape)
+                    .border(1.dp, if (active) palette.text else palette.line, ControlShape)
+                    .interactive(press)
+                    .selectable(active, press, null, role = Role.RadioButton) { onSelect(option) }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Label(stringResource(name)) }
+        }
+    }
+}
+
+@Composable
+private fun SheetFrame(title: String, onClose: () -> Unit, icon: ImageBitmap? = null, content: LazyListScope.() -> Unit) {
+    val palette = LocalPalette.current
+    val close by rememberUpdatedState(onClose)
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures { close() } }
+                .safeDrawingPadding()
+                .padding(16.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .background(palette.surface, SheetShape)
+                    .border(1.dp, palette.line, SheetShape),
+            ) {
+                Row(
+                    Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (icon != null) {
+                        Image(icon, contentDescription = null, Modifier.size(32.dp))
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Label(title, Modifier.weight(1f).semantics { heading() }, size = 16.sp, weight = FontWeight.Bold)
+                    IconButton(R.drawable.ic_close, stringResource(R.string.close), onClose)
+                }
+                Divider()
+                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 520.dp), content = content)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.line))
+
+@Composable
+private fun SectionTitle(text: String, detail: String? = null) = Column(
+    Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+) {
+    Label(text, Modifier.semantics { heading() }, weight = FontWeight.Bold)
+    if (detail != null) Label(detail, size = 12.sp, color = LocalPalette.current.muted)
+}
+
+@Composable
+private fun SheetRow(text: String, icon: ImageBitmap? = null, detail: String? = null, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .interactive(press)
+            .clickable(press, null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Image(icon, contentDescription = null, Modifier.size(28.dp))
+        Label(text, Modifier.weight(1f), size = 14.sp, maxLines = 2)
+        if (detail != null) Label(detail, size = 12.sp, color = LocalPalette.current.muted)
+    }
+}

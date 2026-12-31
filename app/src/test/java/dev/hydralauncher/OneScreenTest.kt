@@ -1,0 +1,345 @@
+package dev.hydralauncher
+
+import android.app.Activity
+import android.app.Application
+import android.app.Notification
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Process
+import android.os.UserHandle
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import java.lang.reflect.Proxy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLauncherApps
+
+/**
+ * Draws the real home screen at several sizes and checks that every app is on it. Sizes leave out the
+ * system bars, which don't exist here. Pictures land in build/ui-screenshots.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [30])
+class OneScreenTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private lateinit var scenario: ActivityScenario<MainActivity>
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val names = listOf(
+        "Alarm", "Books", "Camera", "Drive", "Earth", "Files", "Gmail", "Home", "Instagram", "Journal", "Keep", "LINE",
+        "Maps", "Notes", "Outlook", "Photos", "Radio", "Slack", "Tasks", "Uber", "Voice", "Weather", "YouTube", "Zoom",
+        "カメラ", "さくら", "タイマー", "ノート", "はなび", "まんが", "やさい", "ラジオ", "天気", "銀行",
+    )
+
+    /** AndroidX keeps the first test's Application in a static field, and with it that test's preferences. */
+    @Before
+    fun forgetPreviousApplication() {
+        ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
+            .apply { isAccessible = true }.set(null, null)
+    }
+
+    private fun key(index: Int) = "test.app/test.app.A$index#0"
+
+    private fun open(apps: Int, pins: Int, widgets: Int, height: WidgetHeight = WidgetHeight.LARGE, dark: Boolean = false) {
+        // androidx.core declares this for the app; a real install grants it.
+        shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        val launcherApps = shadowOf(app.getSystemService(LauncherApps::class.java))
+        val create = LauncherActivityInfo::class.java
+            .getDeclaredConstructor(Context::class.java, ActivityInfo::class.java, UserHandle::class.java)
+            .apply { isAccessible = true }
+        repeat(apps) { index ->
+            val info = ActivityInfo().apply {
+                packageName = "test.app"
+                name = "test.app.A$index"
+                nonLocalizedLabel = names[index % names.size] + if (index < names.size) "" else " ${index / names.size}"
+                applicationInfo = ApplicationInfo().apply { packageName = "test.app" }
+            }
+            launcherApps.addActivity(Process.myUserHandle(), create.newInstance(app, info, Process.myUserHandle()))
+        }
+        app.getSharedPreferences("home", Context.MODE_PRIVATE).edit()
+            .putString("pinned", (0 until pins).joinToString("\n", transform = ::key))
+            .putString("widgets", (1..widgets).joinToString("\n"))
+            .putString("widgetHeight", height.name)
+            .putBoolean("dark", dark)
+            .commit()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.waitUntil(20_000) { appCells().size >= apps.coerceAtMost(1) }
+        compose.waitForIdle()
+        scenario.onActivity {
+            val viewModel = ViewModelProvider(it)[LauncherViewModel::class.java]
+            assertEquals(pins, viewModel.pinned.size)
+            assertEquals(widgets, viewModel.preferences.widgets.size)
+            assertEquals(dark, viewModel.preferences.dark)
+        }
+        assertEquals(widgets, compose.onAllNodesWithText(app.getString(R.string.unavailable_widget)).fetchSemanticsNodes().size)
+    }
+
+    private fun appCells(): List<SemanticsNode> =
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes()
+            .filter { SemanticsActions.SetText !in it.config }
+
+    private fun save(name: String) {
+        val file = File("build/ui-screenshots/$name.png").apply { parentFile!!.mkdirs() }
+        lateinit var image: Bitmap
+        scenario.onActivity {
+            val view = it.window.decorView
+            image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+        }
+        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Every app is drawn, whole, and nothing can scroll. */
+    private fun assertOneScreen(apps: Int) {
+        val cells = appCells()
+        assertEquals(apps, cells.size)
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        cells.forEach { cell ->
+            val whole = cell.size
+            val seen = cell.boundsInRoot
+            assertTrue("${cell.config.getOrNull(SemanticsProperties.ContentDescription)} is cut off at $seen", seen.height >= whole.height - 1 && seen.width >= whole.width - 1)
+            assertTrue(seen.bottom <= screen.bottom && seen.right <= screen.right)
+        }
+        cells.forEachIndexed { i, a ->
+            cells.drop(i + 1).forEach { b -> assertTrue("Cells overlap", a.boundsInRoot.deflate(1f).overlaps(b.boundsInRoot.deflate(1f)).not()) }
+        }
+        val scrolling = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)).fetchSemanticsNodes()
+            .filter { node ->
+                val range = node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+                range != null && range.maxValue() > 0f
+            }
+        assertTrue("Something scrolls", scrolling.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun ordinaryPhone() {
+        open(apps = 90, pins = 5, widgets = 1, height = WidgetHeight.MEDIUM)
+        save("phone-light")
+        assertOneScreen(90)
+    }
+
+    @Test
+    @Config(qualifiers = "ja-w411dp-h850dp-xhdpi")
+    fun ordinaryPhoneDark() {
+        open(apps = 34, pins = 5, widgets = 0, dark = true)
+        save("phone-dark-few")
+        assertOneScreen(34)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h592dp-xhdpi")
+    fun smallPhoneWithEverything() {
+        open(apps = 90, pins = 10, widgets = 2)
+        save("small-full")
+        assertOneScreen(90)
+    }
+
+    @Test
+    @Config(qualifiers = "w850dp-h363dp-land-xhdpi")
+    fun landscapeWithEverything() {
+        open(apps = 120, pins = 10, widgets = 2)
+        save("landscape-full")
+        assertOneScreen(120)
+    }
+
+    @Test
+    @Config(qualifiers = "w592dp-h336dp-land-xhdpi")
+    fun smallLandscape() {
+        open(apps = 90, pins = 10, widgets = 0)
+        save("landscape-small")
+        assertOneScreen(90)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1232dp-xhdpi")
+    fun tablet() {
+        open(apps = 150, pins = 10, widgets = 2)
+        save("tablet")
+        assertOneScreen(150)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi", fontScale = 2f)
+    fun hugeText() {
+        open(apps = 90, pins = 10, widgets = 1, height = WidgetHeight.MEDIUM)
+        save("huge-text")
+        assertOneScreen(90)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h592dp-xhdpi")
+    fun anOverviewTapEnlargesInsteadOfLaunching() {
+        open(apps = 90, pins = 10, widgets = 2)
+        compose.onAllNodesWithContentDescription("Maps 1").onFirst().performClick()
+        compose.waitForIdle()
+        save("small-enlarged")
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+        compose.onNodeWithContentDescription("Show all apps").performClick()
+        compose.waitForIdle()
+        assertOneScreen(90)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun searchFindsAnAppTypedOnAJapaneseKeyboard() {
+        open(apps = 90, pins = 5, widgets = 0)
+        compose.onNode(hasSetTextAction()).performTextInput("ぃね")
+        compose.waitForIdle()
+        save("search")
+        compose.onAllNodes(hasText("LINE")).onFirst().assertExists()
+        compose.onNodeWithText("Maps").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun notificationsShowAsDots() {
+        val dotted = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Has notifications")
+        open(apps = 90, pins = 5, widgets = 0)
+        compose.onAllNodes(dotted).assertCountEquals(0)
+        NotificationDots.apps = setOf("test.app" to Process.myUserHandle())
+        compose.waitForIdle()
+        save("dots")
+        compose.onAllNodes(dotted).assertCountEquals(90)
+        NotificationDots.apps = emptySet()
+        compose.waitForIdle()
+        compose.onAllNodes(dotted).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [PinnedShortcuts::class])
+    fun pinnedShortcutsLiveAmongTheApps() {
+        shadowOf(app.getSystemService(LauncherApps::class.java)).setHasShortcutHostPermission(true)
+        PinnedShortcuts.pinned =
+            listOf(ShortcutInfo.Builder(app, "note\n1").setShortLabel("Zebra note").setIntent(Intent("x")).build())
+        open(apps = 20, pins = 5, widgets = 0)
+        assertOneScreen(21)
+        compose.onNodeWithText("Zebra note").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove shortcut").assertExists()
+        compose.onNodeWithText("Uninstall").assertDoesNotExist()
+        compose.onNodeWithText("Pin").performClick()
+        compose.waitForIdle()
+        scenario.onActivity { assertEquals(6, ViewModelProvider(it)[LauncherViewModel::class.java].pinned.size) }
+        assertOneScreen(21)
+
+        scenario.onActivity {
+            val viewModel = ViewModelProvider(it)[LauncherViewModel::class.java]
+            viewModel.removeShortcut(viewModel.pinned.last())
+        }
+        compose.waitUntil(20_000) { appCells().size == 20 }
+    }
+
+    @Test
+    fun onlyDismissibleNotificationsCount() {
+        val service = Robolectric.setupService(NotificationDots::class.java)
+        val shadow = shadowOf(service)
+        shadow.addActiveNotification("test.app", 1, Notification())
+        shadow.addActiveNotification("music.app", 2, Notification().apply { flags = Notification.FLAG_ONGOING_EVENT })
+        service.onListenerConnected()
+        assertEquals(setOf("test.app"), NotificationDots.apps.map { it.first }.toSet())
+        service.onListenerDisconnected()
+        assertTrue(NotificationDots.apps.isEmpty())
+    }
+
+    /** Delivers the request the way Android does when an app calls requestPinShortcut. */
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [PinnedShortcuts::class])
+    fun anAppCanAddAShortcut() {
+        shadowOf(app.getSystemService(LauncherApps::class.java)).setHasShortcutHostPermission(true)
+        PinnedShortcuts.pinned = emptyList()
+        val shortcut = ShortcutInfo.Builder(app, "z").setShortLabel("Zebra note").setIntent(Intent("x")).build()
+        val remote = Class.forName("android.content.pm.IPinItemRequest")
+        val inner = Proxy.newProxyInstance(remote.classLoader, arrayOf(remote)) { _, method, _ ->
+            when (method.name) {
+                "isValid" -> true
+                "getShortcutInfo" -> shortcut
+                "accept" -> { PinnedShortcuts.pinned = listOf(shortcut); true }
+                else -> null
+            }
+        }
+        val request = LauncherApps.PinItemRequest::class.java
+            .getDeclaredConstructor(remote, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+            .newInstance(inner, LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT)
+
+        open(apps = 20, pins = 5, widgets = 0)
+        scenario.onActivity {
+            val intent = Intent(LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT).putExtra(LauncherApps.EXTRA_PIN_ITEM_REQUEST, request)
+            Activity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java).apply { isAccessible = true }.invoke(it, intent)
+        }
+        compose.waitForIdle()
+        assertEquals(20, appCells().size)
+        compose.onNodeWithText("Add to home").performClick()
+        compose.waitUntil(20_000) { appCells().size == 21 }
+        compose.onNodeWithText("Zebra note").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "ja-w411dp-h850dp-xhdpi")
+    fun settingsPanel() {
+        open(apps = 90, pins = 5, widgets = 1)
+        compose.onNodeWithContentDescription("設定").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("端末に合わせる").performClick()
+        compose.waitForIdle()
+        assertEquals(false, app.getSharedPreferences("home", Context.MODE_PRIVATE).contains("dark"))
+    }
+}
+
+/** Robolectric's own version rejects queries for pinned shortcuts. */
+@Implements(LauncherApps::class)
+class PinnedShortcuts : ShadowLauncherApps() {
+    @Implementation
+    override fun getShortcuts(query: LauncherApps.ShortcutQuery, user: UserHandle): List<ShortcutInfo> = pinned
+
+    @Implementation
+    override fun pinShortcuts(packageName: String, ids: List<String>, user: UserHandle) {
+        pinned = pinned.filter { it.id in ids }
+    }
+
+    companion object {
+        var pinned = emptyList<ShortcutInfo>()
+    }
+}

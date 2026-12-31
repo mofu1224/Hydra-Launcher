@@ -1,0 +1,264 @@
+package dev.hydralauncher
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
+import androidx.compose.ui.unit.coerceAtMost
+import androidx.compose.ui.unit.coerceIn
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.ceil
+
+private val LABEL_SIZE = 11.sp
+internal val LABEL_LINE = 16.sp
+private val MIN_MARKER = 18.dp
+private val MIN_DOT_SLOT = 8.dp
+internal val RAIL_WIDTH = 28.dp
+private val MIN_LETTER_SLOT = 13.dp
+
+@Composable
+fun AppCell(
+    app: AppEntry,
+    iconSize: Dp,
+    showLabel: Boolean,
+    onLaunch: (AppEntry) -> Unit,
+    onMenu: (AppEntry) -> Unit,
+    modifier: Modifier = Modifier,
+    @StringRes clickLabel: Int = R.string.open,
+    initial: String? = null,
+    first: Boolean = false,
+) {
+    val press = remember { MutableInteractionSource() }
+    val palette = LocalPalette.current
+    val notified by remember(app) {
+        derivedStateOf { app.shortcut == null && (app.component.packageName to app.user) in NotificationDots.apps }
+    }
+    val notifiedText = stringResource(R.string.has_notification)
+    val firstMark = Modifier.background(palette.soft, ControlShape).border(1.dp, palette.muted, ControlShape)
+    Column(
+        modifier
+            .then(if (first) firstMark else Modifier)
+            .interactive(press)
+            .combinedClickable(
+                interactionSource = press,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = stringResource(clickLabel),
+                onLongClickLabel = stringResource(R.string.app_options),
+                onLongClick = { onMenu(app) },
+                onClick = { onLaunch(app) },
+            )
+            .semantics {
+                if (!showLabel) contentDescription = app.label
+                if (notified) stateDescription = notifiedText
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(iconSize)) {
+            if (app.icon == null) {
+                Spacer(Modifier.fillMaxSize().background(palette.soft, SheetShape))
+            } else {
+                Image(app.icon, contentDescription = null, Modifier.fillMaxSize())
+            }
+            if (notified) {
+                Spacer(
+                    Modifier.align(Alignment.TopEnd).size((iconSize * 0.3f).coerceIn(8.dp, 14.dp))
+                        .background(palette.page, CircleShape).padding(2.dp)
+                        .background(palette.text, CircleShape),
+                )
+            }
+            if (initial != null) {
+                Label(
+                    initial,
+                    Modifier.align(Alignment.TopStart).offset((-4).dp, (-3).dp)
+                        .background(palette.page, ControlShape).padding(horizontal = 2.dp)
+                        .clearAndSetSemantics { },
+                    size = with(LocalDensity.current) { (iconSize * 0.3f).coerceIn(7.dp, 9.dp).toSp() },
+                    weight = FontWeight.Bold,
+                )
+            }
+        }
+        if (showLabel) {
+            Label(
+                app.label,
+                Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 4.dp),
+                size = LABEL_SIZE,
+                align = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
+ * Shows [apps] at the largest size that fits the space, gathered at the bottom within thumb reach.
+ * [markFirst] points out the app the keyboard's search key opens.
+ * With [allowOverview], a crowded field shrinks instead of scrolling and taps go to [onEnlarge].
+ */
+@Composable
+fun AppField(
+    apps: List<AppEntry>,
+    filter: String,
+    allowOverview: Boolean,
+    markFirst: Boolean,
+    onEnlarge: (AppEntry) -> Unit,
+    onLaunch: (AppEntry) -> Unit,
+    onMenu: (AppEntry) -> Unit,
+    modifier: Modifier = Modifier,
+) = BoxWithConstraints(modifier, contentAlignment = Alignment.BottomStart) {
+    val density = LocalDensity.current
+    val labelHeight = with(density) { LABEL_LINE.toDp() }
+    val fit = remember(apps.size, maxWidth, maxHeight, labelHeight, allowOverview) {
+        fitGrid(apps.size, maxWidth.value, maxHeight.value, labelHeight.value, allowOverview)
+    }
+    // Rounding up would push the last row out of a grid that can't scroll.
+    val cellHeight = with(density) { fit.cellHeight.dp.toPx().toInt().toDp() }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(fit.columns),
+        state = remember(filter) { LazyGridState() },
+        userScrollEnabled = fit.scrolls,
+    ) {
+        itemsIndexed(apps, key = { _, app -> app.key }) { index, app ->
+            AppCell(
+                app = app,
+                iconSize = fit.iconSize.dp,
+                showLabel = fit.showLabels,
+                onLaunch = if (fit.overview) onEnlarge else onLaunch,
+                onMenu = onMenu,
+                modifier = Modifier.height(cellHeight),
+                // Without names, the initials show where each part of the alphabet begins.
+                initial = app.section.takeIf { filter.isEmpty() && !fit.showLabels && apps.getOrNull(index - 1)?.section != it },
+                first = markFirst && index == 0,
+                clickLabel = if (fit.overview) R.string.enlarge else R.string.open,
+            )
+        }
+    }
+}
+
+/** Slide or tap to narrow the field to one section; tapping the active section clears it. */
+@Composable
+fun IndexRail(sections: List<String>, selected: String?, onSelect: (String?) -> Unit) {
+    val palette = LocalPalette.current
+    val haptics = LocalHapticFeedback.current
+    val currentSelection by rememberUpdatedState(selected)
+    val select by rememberUpdatedState(onSelect)
+    BoxWithConstraints(Modifier.width(RAIL_WIDTH).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+        if (sections.isEmpty()) return@BoxWithConstraints
+        val slot = (maxHeight / sections.size).coerceAtMost(24.dp)
+        // Where letters would be too small to read, only every nth is written and dots stand in for the rest.
+        val step = ceil(MIN_LETTER_SLOT / slot).toInt().coerceAtLeast(1)
+        val textSize = with(LocalDensity.current) { (slot * step * 0.66f).coerceAtMost(12.dp).toSp() }
+        val activeSize = with(LocalDensity.current) { 12.dp.toSp() }
+        Column(
+            Modifier.pointerInput(sections) {
+                fun sectionAt(y: Float) =
+                    sections[(y / size.height * sections.size).toInt().coerceIn(sections.indices)]
+
+                fun choose(section: String) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    select(section)
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val before = currentSelection
+                    val first = sectionAt(down.position.y)
+                    var last = first
+                    var moved = false
+                    choose(first)
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        if (!change.pressed) break
+                        val next = sectionAt(change.position.y)
+                        if (next != last) {
+                            last = next
+                            moved = true
+                            choose(next)
+                        }
+                    }
+                    if (!moved && before == first) select(null)
+                }
+            },
+        ) {
+            sections.forEachIndexed { index, name ->
+                val active = name == selected
+                Box(
+                    Modifier.fillMaxWidth().height(slot).zIndex(if (active) 1f else 0f)
+                        .clearAndSetSemantics {
+                            contentDescription = name
+                            role = Role.Button
+                            this.selected = active
+                            onClick { select(if (active) null else name); true }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Slots can be thinner than a letter, so the marker is allowed to cover its neighbours.
+                    if (active) {
+                        Spacer(
+                            Modifier.fillMaxWidth().requiredHeight(slot.coerceAtLeast(MIN_MARKER))
+                                .background(palette.text, ControlShape),
+                        )
+                    }
+                    Label(
+                        if (index % step == 0 || active) name else if (slot >= MIN_DOT_SLOT) "·" else "",
+                        Modifier.wrapContentHeight(unbounded = true),
+                        size = if (active) activeSize else textSize,
+                        color = if (active) palette.page else palette.muted,
+                        weight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
+}

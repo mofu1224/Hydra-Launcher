@@ -1,0 +1,131 @@
+package dev.hydralauncher
+
+import android.app.SearchManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.LauncherApps.ShortcutQuery
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+
+class AppShortcut(val info: ShortcutInfo, val label: String, val icon: ImageBitmap?)
+
+/** Everything that hands control to another app. Failures are reported, never thrown. */
+class SystemActions(private val context: Context, private val onError: (Int) -> Unit) {
+    private val launcherApps = context.getSystemService(LauncherApps::class.java)
+
+    fun launch(app: AppEntry) = attempt(R.string.error_launch) {
+        if (app.shortcut != null) {
+            launcherApps.startShortcut(app.shortcut, null, null)
+        } else {
+            launcherApps.startMainActivity(app.component, app.user, null, null)
+        }
+    }
+
+    fun showAppInfo(app: AppEntry) = attempt(R.string.error_launch) {
+        launcherApps.startAppDetailsActivity(app.component, app.user, null, null)
+    }
+
+    fun uninstall(app: AppEntry) = open(
+        Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.component.packageName, null))
+            .putExtra(Intent.EXTRA_USER, app.user),
+    )
+
+    /** Android only reveals shortcuts to the default home app. */
+    fun shortcuts(app: AppEntry): List<AppShortcut> {
+        if (!launcherApps.hasShortcutHostPermission()) return emptyList()
+        val query = ShortcutQuery()
+            .setActivity(app.component)
+            .setQueryFlags(ShortcutQuery.FLAG_MATCH_DYNAMIC or ShortcutQuery.FLAG_MATCH_MANIFEST)
+        val found = try {
+            launcherApps.getShortcuts(query, app.user).orEmpty()
+        } catch (_: IllegalStateException) {
+            emptyList() // The profile is locked or paused.
+        }
+        return found.filter(ShortcutInfo::isEnabled)
+            .sortedWith(compareBy({ !it.isDeclaredInManifest }, { it.rank }))
+            .map { shortcut ->
+                AppShortcut(
+                    info = shortcut,
+                    label = (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString(),
+                    icon = shortcutIcon(shortcut),
+                )
+            }
+    }
+
+    fun launch(shortcut: AppShortcut) = attempt(R.string.error_launch) {
+        launcherApps.startShortcut(shortcut.info, null, null)
+    }
+
+    /** The request another app made through "Add to home screen", if [intent] carries one. */
+    fun shortcutRequest(intent: Intent): LauncherApps.PinItemRequest? {
+        if (intent.action != LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT) return null
+        return launcherApps.getPinItemRequest(intent)?.takeIf {
+            it.isValid && it.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT && it.shortcutInfo != null
+        }
+    }
+
+    fun shortcutIcon(shortcut: ShortcutInfo): ImageBitmap? {
+        val metrics = context.resources.displayMetrics
+        val size = (32 * metrics.density).toInt()
+        return try {
+            launcherApps.getShortcutIconDrawable(shortcut, metrics.densityDpi)?.toBitmap(size, size)?.asImageBitmap()
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        }
+    }
+
+    fun accept(request: LauncherApps.PinItemRequest) = attempt(R.string.error_shortcut) {
+        if (!request.accept()) onError(R.string.error_shortcut)
+    }
+
+    fun openNotificationAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
+    fun openAlarms() = open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+
+    fun openCalendar() = open(
+        Intent(
+            Intent.ACTION_VIEW,
+            CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
+                .appendPath(System.currentTimeMillis().toString()).build(),
+        ),
+    )
+
+    fun searchWeb(query: String) = open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query))
+
+    fun openHomeSettings() = open(Intent(Settings.ACTION_HOME_SETTINGS))
+
+    fun isDefaultHome(): Boolean {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return context.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.let { ComponentName(it.packageName, it.name) } ==
+            ComponentName(context, MainActivity::class.java)
+    }
+
+    private fun open(intent: Intent) = attempt(R.string.error_no_handler) {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun attempt(error: Int, action: () -> Unit) {
+        try {
+            action()
+        } catch (_: ActivityNotFoundException) {
+            onError(error)
+        } catch (_: SecurityException) {
+            onError(error)
+        } catch (_: IllegalStateException) {
+            onError(error)
+        }
+    }
+}

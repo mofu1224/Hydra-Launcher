@@ -416,6 +416,23 @@ class OneScreenTest {
 
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun theMostOpenedAppsAreOfferedBeforeTyping() {
+        open(apps = 60, pins = 5, widgets = 0)
+        assertEquals(emptyList<String>(), withViewModel { it.frequent.map(AppEntry::label) })
+        withViewModel { model ->
+            fun launch(name: String) = model.recordLaunch(model.visible.first { it.label == name })
+            repeat(2) { launch("Zoom") }
+            launch("Alarm")
+            launch("Maps")
+            model.hide(model.visible.first { it.label == "Maps" }.key)
+            assertEquals("Nothing moves until the next time home", 0, model.frequent.size)
+            model.reset()
+        }
+        assertEquals(listOf("Zoom", "Alarm"), withViewModel { it.frequent.map(AppEntry::label) })
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
     fun choosingAnIconStyleRedrawsEveryApp() {
         open(apps = 20, pins = 5, widgets = 0)
         val icons = { withViewModel { model -> model.visible.map { it.icon } } }

@@ -9,9 +9,10 @@ description: よく使うアプリを名前で並べ、残りは画面の端を�
 よく使うアプリを名前付きで縦に並べ、残りのアプリは画面の端の頭文字をなぞって開くAndroid用ホームアプリです。時計から検索まで、親指の届く下側にまとめています。左右にめくるページやフォルダはありません。Android 8.0以降に対応します。
 
 <p>
-  <img src="docs/images/home-light.png" width="240" alt="明るいテーマのホーム画面。時計、ピン留め、すべてのアプリ、検索欄が1画面に並ぶ">
-  <img src="docs/images/home-dark.png" width="240" alt="暗いテーマのホーム画面">
-  <img src="docs/images/search.png" width="240" alt="検索中の画面。該当するアプリが大きく表示される">
+  <img src="docs/images/home-light.png" width="200" alt="明るいテーマのホーム画面。時計の下に、ピン留めしたアプリが名前付きで縦に並ぶ">
+  <img src="docs/images/home-dark.png" width="200" alt="暗いテーマのホーム画面">
+  <img src="docs/images/list.png" width="200" alt="右端の索引をなぞっている画面。選んだ頭文字のアプリが指の横に並び、ほかは薄くなる">
+  <img src="docs/images/search.png" width="200" alt="検索中の画面。いちばん合うアプリが検索欄のすぐ上に出る">
 </p>
 
 ## インストール

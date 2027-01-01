@@ -112,7 +112,8 @@ fun IndexRail(
                     drawRect(palette.line, Offset(edge, (index + 1.5f) * slotPixels), Size(4.dp.toPx(), 1.dp.toPx()))
                 }
                 drawRect(palette.line, Offset(edge, slotPixels.toFloat()), Size(1.dp.toPx(), size.height - slotPixels))
-                onScreen()?.let { range ->
+                // The letters that move out would cross it.
+                if (!touching) onScreen()?.let { range ->
                     drawRect(
                         palette.text,
                         Offset(edge - 1.dp.toPx(), (range.first + 1f) * slotPixels),

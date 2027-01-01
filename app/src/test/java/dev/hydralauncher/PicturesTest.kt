@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.util.Calendar
 import java.util.Locale
 import org.junit.Before
 import org.junit.Rule
@@ -179,6 +180,6 @@ class JapaneseDates {
     companion object {
         @JvmStatic
         @Implementation
-        fun getBestDateTimePattern(locale: Locale, skeleton: String): String = if ("MMM" in skeleton) "M月d日(EEE)" else "EEE H:mm"
+        fun getBestDateTimePattern(locale: Locale, skeleton: String): String = if ("MMM" in skeleton) "M月d日('${"日月火水木金土"[Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1]}')" else "EEE H:mm"
     }
 }

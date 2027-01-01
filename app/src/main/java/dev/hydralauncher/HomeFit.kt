@@ -54,5 +54,5 @@ fun fitHome(available: Float, width: Float, pinned: Int, widgetHeight: Float?, m
  * How far from the top a section of [height] starts so that its first app is next to a finger at [finger],
  * without running off a list that is [viewport] tall. Any unit, as long as it is the same one.
  */
-fun besideFinger(finger: Float, heading: Float, row: Float, height: Float, viewport: Float): Float =
-    (finger - heading - row / 2).coerceAtMost(viewport - height).coerceAtLeast(0f)
+fun besideFinger(finger: Float, row: Float, height: Float, viewport: Float): Float =
+    (finger - row / 2).coerceAtMost(viewport - height).coerceAtLeast(0f)

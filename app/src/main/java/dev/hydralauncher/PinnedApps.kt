@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 
+private val NARROW = 240.dp
+
 private data class PinDrag(val key: String, val position: Offset)
 
 private fun slotAt(position: Offset, slot: Size, columns: Int): Int {
@@ -113,7 +115,7 @@ fun PinnedApps(
                                 onLaunch = onLaunch,
                                 onMenu = onMenu,
                                 modifier = Modifier.weight(1f).then(lift),
-                                narrow = columns > 1,
+                                narrow = maxWidth / columns < NARROW,
                                 fresh = app.key in fresh,
                                 lifted = held != null,
                             )

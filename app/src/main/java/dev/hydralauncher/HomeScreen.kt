@@ -136,6 +136,7 @@ fun HomeScreen(
             onOpenAlarms = actions::openAlarms,
             onOpenCalendar = actions::openCalendar,
             onOpenBattery = actions::openBattery,
+            modifier = Modifier.padding(start = 6.dp),
         )
         if (!isDefaultHome) SlabAction(stringResource(R.string.set_default_home), onClick = actions::openHomeSettings)
     }

@@ -69,10 +69,9 @@ class HomeFitTest {
 
     @Test
     fun aSectionStartsBesideTheFingerButStaysOnScreen() {
-        // Heading 36, lines 52: the middle of the first app is 62 below the start.
-        assertEquals(238f, besideFinger(300f, 36f, 52f, 140f, 700f))
-        assertEquals("Near the bottom it moves up until all of it shows", 560f, besideFinger(690f, 36f, 52f, 140f, 700f))
-        assertEquals("Near the top it stays below the edge", 0f, besideFinger(10f, 36f, 52f, 140f, 700f))
-        assertEquals("Longer than the screen, it starts at the top", 0f, besideFinger(500f, 36f, 52f, 900f, 700f))
+        assertEquals("The middle of its first line is at the finger", 274f, besideFinger(300f, 52f, 104f, 700f))
+        assertEquals("Near the bottom it moves up until all of it shows", 596f, besideFinger(690f, 52f, 104f, 700f))
+        assertEquals("Near the top it stays below the edge", 0f, besideFinger(10f, 52f, 104f, 700f))
+        assertEquals("Longer than the screen, it starts at the top", 0f, besideFinger(500f, 52f, 900f, 700f))
     }
 }

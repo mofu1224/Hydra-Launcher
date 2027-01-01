@@ -204,10 +204,19 @@ class HomeScreenTest {
         val seen = HashSet<String?>()
         for (section in withViewModel { it.sections }) {
             goTo(section)
-            val first = withViewModel { model -> model.visible.first { it.section == section }.label }
-            val shown = appCells().filter { it.boundsInRoot.height >= it.size.height - 1 }.mapTo(HashSet()) { it.name() }
-            assertTrue("$first shows after picking $section: $shown", first in shown)
-            seen += shown
+            val members = withViewModel { model -> model.visible.filter { it.section == section }.map(AppEntry::label) }
+            fun shown() = appCells().filter { it.boundsInRoot.height >= it.size.height - 1 }.mapTo(HashSet()) { it.name() }
+            assertTrue("${members.first()} shows after picking $section: ${shown()}", members.first() in shown())
+            seen += shown()
+            // A long section on a low screen needs some scrolling.
+            repeat(5) {
+                if (seen.containsAll(members)) return@repeat
+                val row = appCells().first().boundsInRoot
+                val from = Offset(row.center.x, screen().height * 0.7f)
+                compose.onRoot().performTouchInput { swipe(from, from - Offset(0f, screen().height * 0.4f), 500) }
+                compose.waitForIdle()
+                seen += shown()
+            }
         }
         assertEquals(expected, seen)
         withViewModel { it.reset() }
@@ -294,7 +303,7 @@ class HomeScreenTest {
     }
 
     @Test
-    @Config(qualifiers = "ar-w411dp-h850dp-ldrtl-xhdpi")
+    @Config(qualifiers = "ar-ldrtl-w411dp-h850dp-xhdpi")
     fun rightToLeftLanguagesGetTheIndexOnTheLeft() {
         open(apps = 90, pins = 5, widgets = 0)
         save("rtl")
@@ -807,7 +816,7 @@ class HomeScreenTest {
         compose.onNodeWithContentDescription("設定").performClick()
         compose.waitForIdle()
         saveWithSheet("settings")
-        compose.onNodeWithText("端末に合わせる").performClick()
+        compose.onNodeWithText("端末と同じ").performClick()
         compose.waitForIdle()
         assertEquals(false, app.getSharedPreferences("home", Context.MODE_PRIVATE).contains("dark"))
     }

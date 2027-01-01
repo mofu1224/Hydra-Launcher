@@ -49,7 +49,7 @@
     <string name="dots_on">オン</string>
     <string name="dots_off">オフ</string>
     <string name="theme">テーマ</string>
-    <string name="theme_system">端末に合わせる</string>
+    <string name="theme_system">端末と同じ</string>
     <string name="rename">名前を変更</string>
     <string name="save">保存</string>
     <string name="original_name">元の名前に戻す</string>

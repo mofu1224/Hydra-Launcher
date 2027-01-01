@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -44,7 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
 
-private val HEADING = 36.dp
+private val GUTTER = 30.dp
 private val PULL_DISTANCE = 72.dp
 private const val MIN_LIST_COLUMN = 320f
 
@@ -53,13 +54,15 @@ private const val ROOM_ABOVE = 0.6f
 private const val ROOM_BELOW = 0.3f
 private const val DIMMED = 0.25f
 
-/** A line of the full list: the heading of [section] if [app] is null. */
-data class ListEntry(val section: String, val app: AppEntry?)
+/** An app in the full list, with its [place] among the [total] apps of its section. */
+data class ListEntry(val app: AppEntry, val place: Int, val total: Int) {
+    val section get() = app.section
+}
 
-fun listEntries(apps: List<AppEntry>): List<ListEntry> = apps.groupBy(AppEntry::section)
-    .flatMap { (section, members) -> listOf(ListEntry(section, null)) + members.map { ListEntry(section, it) } }
+fun listEntries(apps: List<AppEntry>): List<ListEntry> = apps.groupBy(AppEntry::section).values
+    .flatMap { members -> members.mapIndexed { place, app -> ListEntry(app, place, members.size) } }
 
-/** The sections [LazyGridState] has on screen, as positions in [sections]. */
+/** The sections on screen, as positions in [sections]. */
 fun LazyGridState.sectionsOnScreen(entries: List<ListEntry>, sections: List<String>): IntRange? {
     val visible = layoutInfo.visibleItemsInfo
     val first = entries.getOrNull(visible.firstOrNull()?.index ?: return null) ?: return null
@@ -68,7 +71,7 @@ fun LazyGridState.sectionsOnScreen(entries: List<ListEntry>, sections: List<Stri
 }
 
 /**
- * Every app by name. When [section] changes, its apps come to [finger], the height of the finger on the index.
+ * Every app by name, with its initial in front of the first one of each section. When [section] changes, its apps come to [finger], the height of the finger on the index.
  * While [sliding], the other sections step back. [onBrowse] tells that the user scrolls by hand from here on.
  */
 @Composable
@@ -94,10 +97,8 @@ fun AppList(
         val start = entries.indexOfFirst { it.section == section }
         if (start < 0) return@LaunchedEffect
         with(density) {
-            val rows = ceil((entries.count { it.section == section } - 1) / columns.toFloat())
-            val heading = HEADING.toPx()
             val row = LIST_ROW.dp.toPx()
-            val top = besideFinger(finger(), heading, row, heading + rows * row, viewport)
+            val top = besideFinger(finger(), row, ceil(entries[start].total / columns.toFloat()) * row, viewport)
             state.scrollToItem(start, above.roundToPx() - top.toInt())
         }
     }
@@ -113,22 +114,38 @@ fun AppList(
     ) {
         items(
             entries,
-            key = { it.app?.key ?: it.section },
-            span = { GridItemSpan(if (it.app == null) maxLineSpan else 1) },
-            contentType = { it.app == null },
-        ) { (name, app) ->
-            val dim = Modifier.graphicsLayer { alpha = if (name == section) 1f else others }
-            if (app == null) {
-                Heading(
-                    title = name,
-                    count = entries.count { it.section == name } - 1,
-                    modifier = dim.height(HEADING).semantics(mergeDescendants = true) { heading() },
-                    active = name == section,
-                )
-            } else {
-                AppRow(app, LIST_ROW.dp, onLaunch, onMenu, dim, fresh = app.key in fresh)
+            key = { it.app.key },
+            // The last app of a section takes the rest of its line, so the next section starts on a new one.
+            span = { GridItemSpan(if (it.place == it.total - 1) maxLineSpan - it.place % maxLineSpan else 1) },
+        ) { entry ->
+            val active = entry.section == section
+            Row(
+                Modifier.graphicsLayer { alpha = if (active) 1f else others },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(GUTTER), contentAlignment = Alignment.Center) {
+                    if (entry.place == 0) Initial(entry.section, active)
+                }
+                AppRow(entry.app, LIST_ROW.dp, onLaunch, onMenu, Modifier.weight(1f), fresh = entry.app.key in fresh)
             }
         }
+    }
+}
+
+/** Yellow marks the section picked on the index. */
+@Composable
+private fun Initial(section: String, active: Boolean) {
+    val palette = LocalPalette.current
+    val mark = if (active) Modifier.background(palette.accent, TagShape).border(1.dp, palette.onAccent, TagShape) else Modifier
+    Box(mark.size(22.dp), contentAlignment = Alignment.Center) {
+        Label(
+            section,
+            Modifier.semantics { heading() },
+            size = with(LocalDensity.current) { 13.sp.toDp().coerceAtMost(16.dp).toSp() },
+            color = if (active) palette.onAccent else palette.muted,
+            weight = FontWeight.Bold,
+            font = TechFont,
+        )
     }
 }
 
@@ -192,9 +209,9 @@ private fun Modifier.pullToClose(onClose: () -> Unit): Modifier {
     return nestedScroll(connection)
 }
 
-/** A thin title with a ruled line and, at its end, how much there is below it. [active] marks the chosen one. */
+/** A thin title with a ruled line and, at its end, how much there is below or behind it. */
 @Composable
-fun Heading(title: String, count: Int?, modifier: Modifier = Modifier, active: Boolean = false) {
+fun Heading(title: String, count: Int?, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val text = with(LocalDensity.current) { 13.sp.toDp().coerceAtMost(18.dp).toSp() }
     Row(
@@ -202,14 +219,8 @@ fun Heading(title: String, count: Int?, modifier: Modifier = Modifier, active: B
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (active) {
-            Box(
-                Modifier.background(palette.accent, TagShape).border(1.dp, palette.onAccent, TagShape).padding(horizontal = 8.dp),
-            ) { Label(title, size = text, color = palette.onAccent, weight = FontWeight.Bold, font = TechFont) }
-        } else {
-            TitleMark(text)
-            Label(title, size = text, weight = FontWeight.Bold, font = TechFont)
-        }
+        TitleMark(text)
+        Label(title, size = text, weight = FontWeight.Bold, font = TechFont)
         Spacer(Modifier.weight(1f).height(1.dp).background(palette.line))
         if (count != null) {
             Spacer(Modifier.size(width = 28.dp, height = 6.dp).hatch(palette.muted))

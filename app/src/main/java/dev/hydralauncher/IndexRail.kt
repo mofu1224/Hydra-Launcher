@@ -63,6 +63,9 @@ private val BULGE = 56.dp
 private val BULGE_REACH = 52.dp
 private const val BULGE_SCALE = 0.9f
 
+/** Larger letters need more room, so they also make way up and down. */
+private val BULGE_SPREAD = 30.dp
+
 /**
  * The initials along the edge of the screen. Sliding or tapping picks one through [onSelect], with the height of the
  * finger in this rail; null stands for the pinned apps, which have the first place. Tapping the [selected] one again
@@ -172,6 +175,7 @@ fun IndexRail(
                             val away = ((index + 0.5f) * slotPixels - touch) / BULGE_REACH.toPx()
                             val amount = bulge * exp(-away * away)
                             translationX = outward * amount * BULGE.toPx()
+                            translationY = away * amount * BULGE_SPREAD.toPx()
                             scaleX = 1f + amount * BULGE_SCALE
                             scaleY = scaleX
                         },

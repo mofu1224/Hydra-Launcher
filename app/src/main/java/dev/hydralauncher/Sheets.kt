@@ -16,6 +16,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,7 +28,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -48,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -62,12 +62,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private val SHEET_EDGE = 18.dp
 
 @Composable
 fun SheetHost(
@@ -113,7 +116,7 @@ private fun AddItem(
                 item {
                     Label(
                         stringResource(R.string.widgets_full, MAX_WIDGETS),
-                        Modifier.padding(16.dp),
+                        Modifier.padding(SHEET_EDGE),
                         color = LocalPalette.current.muted,
                         maxLines = 3,
                     )
@@ -152,10 +155,10 @@ private fun RenameSheet(app: AppEntry, viewModel: LauncherViewModel, close: () -
             BasicTextField(
                 value = name,
                 onValueChange = { name = it },
-                modifier = Modifier.padding(16.dp).fillMaxWidth().focusRequester(focus)
+                modifier = Modifier.padding(SHEET_EDGE).fillMaxWidth().focusRequester(focus)
                     .semantics { contentDescription = title },
                 singleLine = true,
-                textStyle = TextStyle(color = palette.text, fontSize = 15.sp),
+                textStyle = TextStyle(color = palette.text, fontSize = 16.sp),
                 cursorBrush = SolidColor(palette.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { save() }),
@@ -223,11 +226,6 @@ private fun SettingsSheet(
     val context = LocalContext.current
     val dotsAllowed = remember { NotificationDots.isAllowed(context) }
     SheetFrame(stringResource(R.string.settings), close) {
-        item { SheetRow(stringResource(R.string.set_default_home)) { close(); actions.openHomeSettings() } }
-        item {
-            val state = stringResource(if (dotsAllowed) R.string.dots_on else R.string.dots_off)
-            SheetRow(stringResource(R.string.notification_dots), detail = state) { close(); actions.openNotificationAccess() }
-        }
         item {
             Choice(
                 title = stringResource(R.string.theme),
@@ -249,7 +247,11 @@ private fun SettingsSheet(
             }
             SheetRow(stringResource(R.string.icons), detail = current) { viewModel.sheet = Sheet.IconPicker }
         }
-        item { Divider() }
+        item {
+            val state = stringResource(if (dotsAllowed) R.string.dots_on else R.string.dots_off)
+            SheetRow(stringResource(R.string.notification_dots), detail = state) { close(); actions.openNotificationAccess() }
+        }
+        item { SheetRow(stringResource(R.string.set_default_home)) { close(); actions.openHomeSettings() } }
         item { SectionTitle(stringResource(R.string.widgets), stringResource(R.string.widget_limit, MAX_WIDGETS)) }
         items(preferences.widgets) { id ->
             val name = remember(id) { widgets.info(id)?.let(widgets::name) }
@@ -273,13 +275,12 @@ private fun SettingsSheet(
                 )
             }
         }
-        item { Divider() }
         item { SectionTitle(stringResource(R.string.hidden_apps)) }
         if (hidden.isEmpty()) {
             item {
                 Label(
                     stringResource(R.string.no_hidden_apps),
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    Modifier.padding(horizontal = SHEET_EDGE, vertical = 8.dp),
                     color = LocalPalette.current.muted,
                     maxLines = 3,
                 )
@@ -288,7 +289,6 @@ private fun SettingsSheet(
         items(hidden, key = AppEntry::key) { app ->
             SheetRow(app.label, icon = app.icon, detail = stringResource(R.string.show_again)) { viewModel.unhide(app.key) }
         }
-        item { Divider() }
         item { SectionTitle(stringResource(R.string.settings_file), stringResource(R.string.settings_file_detail)) }
         item { SheetRow(stringResource(R.string.save_settings)) { close(); settingsFile.save() } }
         item { SheetRow(stringResource(R.string.load_settings)) { close(); settingsFile.load() } }
@@ -318,7 +318,7 @@ private fun IconPicker(viewModel: LauncherViewModel, close: () -> Unit) {
             item {
                 Label(
                     stringResource(R.string.no_icon_packs),
-                    Modifier.padding(16.dp),
+                    Modifier.padding(SHEET_EDGE),
                     color = LocalPalette.current.muted,
                     maxLines = 3,
                 )
@@ -351,32 +351,37 @@ private fun WidgetPicker(viewModel: LauncherViewModel, widgets: WidgetController
     }
 }
 
+/** The options share the width under their title, where long words and large text have room. */
 @Composable
 private fun <T> Choice(title: String, options: List<Pair<T, Int>>, selected: T, onSelect: (T) -> Unit) {
     val palette = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = SHEET_EDGE, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Label(title, Modifier.weight(1f), size = 14.sp)
-        options.forEach { (option, name) ->
-            val press = remember { MutableInteractionSource() }
-            val active = option == selected
-            Box(
-                Modifier.height(42.dp)
-                    .background(if (active) palette.accent else palette.surface, ControlShape)
-                    .border(1.dp, if (active) palette.onAccent else palette.line, ControlShape)
-                    .interactive(press)
-                    .selectable(active, press, null, role = Role.RadioButton) { onSelect(option) }
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Label(
-                    stringResource(name),
-                    color = if (active) palette.onAccent else palette.text,
-                    weight = if (active) FontWeight.Bold else FontWeight.Normal,
-                )
+        Label(title, size = 16.sp)
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (option, name) ->
+                val press = remember { MutableInteractionSource() }
+                val active = option == selected
+                Box(
+                    Modifier.weight(1f).heightIn(min = 44.dp).fillMaxHeight()
+                        .background(if (active) palette.accent else palette.page, ControlShape)
+                        .border(1.dp, if (active) palette.onAccent else palette.line, ControlShape)
+                        .interactive(press)
+                        .selectable(active, press, null, role = Role.RadioButton) { onSelect(option) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Label(
+                        stringResource(name),
+                        size = 14.sp,
+                        color = if (active) palette.onAccent else palette.text,
+                        weight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        align = TextAlign.Center,
+                        maxLines = 2,
+                    )
+                }
             }
         }
     }
@@ -405,27 +410,31 @@ private fun SheetFrame(title: String, onClose: () -> Unit, icon: AppIcon? = null
                         .background(palette.surface, SheetShape)
                         .border(1.dp, palette.line, SheetShape),
                 ) {
-                    OnDock { SheetTitle(title, icon, palette.dock, onClose) }
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 640.dp), content = content)
+                    SheetTitle(title, icon, onClose)
+                    Divider()
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 640.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp),
+                        content = content,
+                    )
                 }
             }
         }
     }
 }
 
+/** Set like the clock: a yellow bar and large letters. */
 @Composable
-private fun SheetTitle(title: String, icon: AppIcon?, background: Color, onClose: () -> Unit) {
+private fun SheetTitle(title: String, icon: AppIcon?, onClose: () -> Unit) {
     val palette = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().height(52.dp).background(background).padding(end = 5.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = SHEET_EDGE, end = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(Modifier.width(6.dp).fillMaxHeight().background(palette.accent))
-        Spacer(Modifier.width(12.dp))
-        if (icon != null) AppImage(icon, Modifier.size(32.dp)) else TitleMark(16.sp, palette.accent)
-        Spacer(Modifier.width(10.dp))
-        Label(title, Modifier.weight(1f).semantics { heading() }, size = 16.sp, weight = FontWeight.Bold)
-        Spacer(Modifier.padding(horizontal = 8.dp).size(width = 36.dp, height = 10.dp).hatch(palette.soft))
+        Spacer(Modifier.size(width = 6.dp, height = 28.dp).background(palette.accent).border(1.dp, palette.onAccent))
+        if (icon != null) AppImage(icon, Modifier.size(36.dp))
+        Label(title, Modifier.weight(1f).semantics { heading() }, size = 20.sp, weight = FontWeight.Bold)
         IconButton(R.drawable.ic_close, stringResource(R.string.close), onClose)
     }
 }
@@ -435,28 +444,25 @@ private fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(L
 
 @Composable
 private fun SectionTitle(text: String, detail: String? = null) = Column(
-    Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    Modifier.padding(start = SHEET_EDGE - 6.dp, end = SHEET_EDGE - 6.dp, top = 20.dp, bottom = 4.dp),
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        TitleMark()
-        Label(text, Modifier.semantics { heading() }, weight = FontWeight.Bold)
-    }
-    if (detail != null) Label(detail, size = 12.sp, color = LocalPalette.current.muted)
+    Heading(text, count = null, Modifier.semantics(mergeDescendants = true) { heading() })
+    if (detail != null) Label(detail, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), size = 13.sp, color = LocalPalette.current.muted, maxLines = 2)
 }
 
 @Composable
 private fun SheetRow(text: String, icon: AppIcon? = null, detail: String? = null, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        Modifier.fillMaxWidth().heightIn(min = LIST_ROW.dp)
             .interactive(press)
             .clickable(press, null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = SHEET_EDGE, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) AppImage(icon, Modifier.size(28.dp))
-        Label(text, Modifier.weight(1f), size = 14.sp, maxLines = 2)
-        if (detail != null) Label(detail, size = 12.sp, color = LocalPalette.current.muted)
+        if (icon != null) AppImage(icon, Modifier.size(32.dp))
+        Label(text, Modifier.weight(1f), size = 16.sp, maxLines = 2)
+        if (detail != null) Label(detail, Modifier.widthIn(max = 140.dp), size = 13.sp, color = LocalPalette.current.muted)
     }
 }

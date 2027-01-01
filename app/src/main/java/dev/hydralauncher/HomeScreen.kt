@@ -2,16 +2,25 @@ package dev.hydralauncher
 
 import android.graphics.Rect
 import android.os.Bundle
+import android.view.View
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +38,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,9 +48,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,14 +58,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -64,6 +70,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -75,22 +82,27 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 
-private const val FIELD_TITLE = 16f
 private const val UNDO_MILLIS = 6_000L
-
-/** Room for a narrowed-down section, even when there are only a few apps. */
-private const val MIN_FIELD = 200f
+private const val BAR_HEIGHT = 52f
+private const val EDGE = 16f
+private const val FADE_MILLIS = 120
 private val SHORT_WINDOW = 440.dp
 
-/** The title, the gap below it, and 2dp of slack for pixel rounding. */
-private const val TITLE_SPACE = FIELD_TITLE + HOME_GAP + 2f
+/** In landscape the clock, widgets and search box are on one side and the apps on the other. */
+private const val LEFT_SHARE = 0.42f
+private val PANE_GAP = 24.dp
 
+/** What the screen shows above the search box. */
+private enum class Mode { HOME, LIST, SEARCH }
+
+/**
+ * The pinned apps by name, close to the thumb. The index at the edge brings up every app in their place,
+ * and typing brings up what matches. The home part stays as it is underneath, so nothing has to settle on the way back.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
@@ -98,7 +110,6 @@ fun HomeScreen(
     widgets: WidgetController,
     actions: SystemActions,
     settingsFile: SettingsFile,
-    dark: Boolean,
     isDefaultHome: Boolean,
 ) {
     val focus = LocalFocusManager.current
@@ -108,267 +119,277 @@ fun HomeScreen(
 
     val launch = { app: AppEntry, from: Rect? -> if (actions.launch(app, from)) viewModel.recordLaunch(app) }
     val openMenu = { app: AppEntry -> viewModel.sheet = Sheet.AppMenu(app.key) }
-    // While typing, results get the whole screen; everything else returns afterwards.
-    val searching = viewModel.query.isNotEmpty() || WindowInsets.isImeVisible
+    val mode = when {
+        viewModel.query.isNotEmpty() || WindowInsets.isImeVisible -> Mode.SEARCH
+        viewModel.listing -> Mode.LIST
+        else -> Mode.HOME
+    }
 
     val window = LocalWindowInfo.current.containerSize
     val landscape = window.width > window.height
+    val compact = landscape && window.height < with(LocalDensity.current) { SHORT_WINDOW.toPx() }
+    val preferences = viewModel.preferences
+
     val overview: @Composable () -> Unit = {
         StatusHeader(
-            dark = dark,
-            compact = landscape && window.height < with(LocalDensity.current) { SHORT_WINDOW.toPx() },
-            onThemeChange = { viewModel.setDark(it) },
+            compact = compact,
             onOpenAlarms = actions::openAlarms,
             onOpenCalendar = actions::openCalendar,
             onOpenBattery = actions::openBattery,
-            onOpenSettings = { viewModel.sheet = Sheet.Settings },
         )
-        if (!searching && !isDefaultHome) {
-            SlabAction(stringResource(R.string.set_default_home), actions::openHomeSettings)
+        if (!isDefaultHome) SlabAction(stringResource(R.string.set_default_home), onClick = actions::openHomeSettings)
+    }
+    val pinned: @Composable (HomeFit) -> Unit = { fit ->
+        if (viewModel.loaded && viewModel.pinned.isEmpty()) {
+            Label(stringResource(R.string.no_pins), Modifier.padding(6.dp), size = 15.sp, color = LocalPalette.current.muted, maxLines = 4)
         }
-    }
-    val fitAbove: (Float, (Float, Boolean) -> Boolean) -> TopFit = { available, fits ->
-        val preferences = viewModel.preferences
-        fitTop(
-            available = available,
-            pinned = viewModel.pinned.size,
-            widgetHeight = preferences.widgetHeight.dp.toFloat().takeIf { preferences.widgets.isNotEmpty() },
-            minWidgetHeight = WidgetHeight.SMALL.dp.toFloat(),
-            fits = fits,
+        PinnedApps(
+            apps = viewModel.pinned,
+            fit = fit,
+            fresh = viewModel.fresh,
+            onLaunch = launch,
+            onMenu = openMenu,
+            onDrag = { viewModel.sheet = null },
+            onOrder = viewModel::orderPins,
         )
     }
-    val dock = LocalPalette.current.dock
-    val favourites: @Composable (TopFit) -> Unit = { fit ->
-        WidgetStrip(viewModel.preferences.widgets, fit.widgetHeight.dp, widgets)
-        OnDock {
-            PinnedApps(
-                apps = viewModel.pinned,
-                fit = fit,
+
+    val entries = remember(viewModel.visible) { listEntries(viewModel.visible) }
+    val listState = remember { LazyGridState() }
+    var finger by remember { mutableFloatStateOf(0f) }
+    var sliding by remember { mutableStateOf(false) }
+    val list: @Composable BoxScope.() -> Unit = {
+        FadingIn(mode == Mode.LIST) {
+            AppList(
+                entries = entries,
+                state = listState,
+                section = viewModel.section,
+                finger = { finger },
+                sliding = sliding,
+                fresh = viewModel.fresh,
+                onBrowse = viewModel::leaveSection,
+                onClose = viewModel::reset,
                 onLaunch = launch,
                 onMenu = openMenu,
-                onDrag = { viewModel.sheet = null },
-                onOrder = viewModel::orderPins,
-                modifier = Modifier.background(dock, BarShape),
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
-    val apps: @Composable (Modifier) -> Unit = { modifier ->
-        val frequent = viewModel.frequent.takeIf {
-            it.isNotEmpty() && searching && viewModel.query.isEmpty() && viewModel.section == null
-        }
-        val field = frequent ?: viewModel.field
-        FieldTitle(
-            title = when {
-                frequent != null -> stringResource(R.string.frequent_apps)
-                viewModel.query.isNotBlank() -> stringResource(R.string.search_results)
-                else -> viewModel.section ?: stringResource(R.string.apps)
-            },
-            count = field.size,
-        )
-        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (viewModel.loaded && field.isEmpty() && searching) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    if (viewModel.sum == null) Label(stringResource(R.string.no_apps_found), color = LocalPalette.current.muted)
-                }
-            } else {
-                AppField(
-                    apps = field,
-                    fresh = viewModel.fresh,
-                    filter = viewModel.section ?: viewModel.query,
-                    allowOverview = frequent == null && viewModel.section == null && viewModel.query.isEmpty(),
-                    markFirst = viewModel.query.isNotBlank(),
-                    watermark = viewModel.section,
-                    onEnlarge = { viewModel.showSection(it.section) },
-                    onLaunch = launch,
-                    onMenu = openMenu,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            }
-            if (!searching) IndexRail(viewModel.sections, viewModel.section, viewModel::showSection)
-        }
-        val query = viewModel.query.trim()
-        viewModel.sum?.let { SumResult(it) { actions.copy(it) } }
-        if (query.isNotEmpty()) {
-            SlabAction(stringResource(R.string.search_web, query)) { actions.searchWeb(query) }
-        }
-    }
-    val searchBar: @Composable () -> Unit = {
-        Box {
-            SearchBar(
-                focus = searchFocus,
-                query = viewModel.query,
-                section = viewModel.section,
-                onQueryChange = viewModel::search,
-                onClear = viewModel::reset,
-                onSubmit = {
-                    val best = viewModel.field.firstOrNull()
-                    when {
-                        viewModel.query.isBlank() -> focus.clearFocus()
-                        best != null -> launch(best, null)
-                        viewModel.sum != null -> viewModel.sum?.let(actions::copy)
-                        else -> actions.searchWeb(viewModel.query.trim())
-                    }
+    val rail: @Composable () -> Unit = {
+        if (mode == Mode.SEARCH) {
+            Spacer(Modifier.width(RAIL_WIDTH))
+        } else {
+            IndexRail(
+                sections = viewModel.sections,
+                selected = viewModel.section,
+                home = mode == Mode.HOME,
+                onScreen = { if (viewModel.listing) listState.sectionsOnScreen(entries, viewModel.sections) else null },
+                onSelect = { section, y ->
+                    finger = y
+                    if (section != null) viewModel.openList(section) else viewModel.reset()
                 },
+                onSliding = { sliding = it },
             )
-            viewModel.undo?.let { UndoBar(it, viewModel::dismissUndo, Modifier.matchParentSize()) }
         }
     }
 
-    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
-    val frame = Modifier.fillMaxSize()
-        .verticalSwipes(
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val body = Modifier.fillMaxSize().windowInsetsPadding(bars).padding(start = EDGE.dp, top = HOME_GAP.dp)
+    val overBar = Modifier.padding(bottom = (BAR_HEIGHT + 2 * HOME_GAP).dp)
+    Terrain(Modifier.fillMaxSize().background(LocalPalette.current.page))
+    Box(
+        Modifier.fillMaxSize().verticalSwipes(
             onUp = {
                 viewModel.dismissUndo()
                 searchFocus.requestFocus()
                 // The search box can still have focus from before, with the keyboard closed.
                 keyboard?.show()
             },
-            onDown = { if (searching || viewModel.isFiltering) viewModel.reset() else actions.openNotifications() },
-        )
-        .windowInsetsPadding(insets).padding(horizontal = 16.dp, vertical = 8.dp)
-    Terrain(Modifier.fillMaxSize().background(LocalPalette.current.page))
-    if (landscape) {
-        Row(frame, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.weight(0.42f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                overview()
-                BoxWithConstraints(Modifier.weight(1f)) {
-                    // The app field has its own column here, so only this content has to fit.
-                    val fit = fitAbove(maxHeight.value + HOME_GAP) { height, _ -> height >= 0f }
-                    val scroll = rememberScrollState()
-                    Column(
-                        Modifier.verticalScroll(scroll, enabled = scroll.maxValue > 0),
-                        verticalArrangement = Arrangement.spacedBy(HOME_GAP.dp),
-                    ) { if (!searching) favourites(fit) }
+            onDown = { if (mode != Mode.HOME || viewModel.isFiltering) viewModel.reset() else actions.openNotifications() },
+        ),
+    ) {
+        if (landscape) {
+            Row(body, horizontalArrangement = Arrangement.spacedBy(PANE_GAP)) {
+                Column(
+                    overBar.weight(LEFT_SHARE).fillMaxHeight().shownIf(mode != Mode.SEARCH),
+                    verticalArrangement = Arrangement.spacedBy(HOME_GAP.dp),
+                ) {
+                    overview()
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        // The apps have their own side here, so only the widgets have to fit.
+                        val fit = fitHome(maxHeight.value + HOME_GAP, maxWidth.value, 0, preferences.shownWidgetHeight, WidgetHeight.SMALL.dp.toFloat())
+                        Column(if (fit.scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
+                            WidgetStrip(preferences.widgets, fit.widgetHeight.dp, widgets, mode != Mode.SEARCH)
+                        }
+                    }
                 }
-                searchBar()
+                Row(Modifier.weight(1f - LEFT_SHARE).padding(bottom = HOME_GAP.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        BottomColumn(Modifier.shownIf(mode == Mode.HOME)) {
+                            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                                val fit = fitHome(maxHeight.value, maxWidth.value, viewModel.pinned.size, null, 0f)
+                                Column(if (fit.scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier) { pinned(fit) }
+                            }
+                            AllApps(viewModel.visible.size) { viewModel.openList() }
+                        }
+                        list()
+                    }
+                    rail()
+                }
             }
-            Column(Modifier.weight(0.58f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                apps(Modifier.weight(1f))
+        } else {
+            Row(body.then(overBar)) {
+                Box(Modifier.weight(1f)) {
+                    BottomColumn(Modifier.shownIf(mode == Mode.HOME)) {
+                        overview()
+                        BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                            val fit = fitHome(
+                                available = maxHeight.value - HOME_GAP,
+                                width = maxWidth.value,
+                                pinned = viewModel.pinned.size,
+                                widgetHeight = preferences.shownWidgetHeight,
+                                minWidgetHeight = WidgetHeight.SMALL.dp.toFloat(),
+                            )
+                            Column(
+                                if (fit.scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                                verticalArrangement = Arrangement.spacedBy(HOME_GAP.dp),
+                            ) {
+                                WidgetStrip(preferences.widgets, fit.widgetHeight.dp, widgets, mode == Mode.HOME)
+                                Column(Modifier.padding(top = HOME_GAP.dp)) { pinned(fit) }
+                            }
+                        }
+                        AllApps(viewModel.visible.size) { viewModel.openList() }
+                    }
+                    list()
+                }
+                rail()
             }
         }
-    } else {
-        Column(frame, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            overview()
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val labelHeight = with(LocalDensity.current) { LABEL_LINE.toDp() }.value
-                val fieldWidth = (maxWidth - RAIL_WIDTH).value - HOME_GAP
-                // Sized for the unfiltered field, so nothing moves under a finger on the index.
-                val count = viewModel.unpinned.size
-                val fit = fitAbove(maxHeight.value - TITLE_SPACE) { height, allowOverview ->
-                    height > 0f && !fitGrid(count, fieldWidth, height, labelHeight, allowOverview).scrolls
-                }
-                // With few apps the spare room goes to the top, which keeps everything within thumb reach.
-                val room = maxHeight.value - TITLE_SPACE - fit.height(viewModel.pinned.size, viewModel.preferences.widgets.isNotEmpty())
-                val grid = fitGrid(count, fieldWidth, room, labelHeight, allowOverview = true)
-                val rail = viewModel.sections.size * RAIL_SLOT.value
-                val field = maxOf(grid.height(count) + 1f, rail, MIN_FIELD)
-                val roomy = !searching && !grid.scrolls && field < room
-                Column(
-                    Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(HOME_GAP.dp, Alignment.Bottom),
-                ) {
-                    if (!searching) favourites(fit)
-                    apps(if (roomy) Modifier.height(field.dp) else Modifier.weight(1f))
-                }
+
+        // Only these move out of the way of the keyboard.
+        val aboveKeyboard = Modifier.fillMaxSize().windowInsetsPadding(bars.union(WindowInsets.imeAnimationTarget))
+            .padding(horizontal = EDGE.dp, vertical = HOME_GAP.dp)
+        // Gone at once: what it shows changes as soon as the search is over.
+        FadingIn(mode == Mode.SEARCH, ExitTransition.None) {
+            Row(aboveKeyboard, horizontalArrangement = Arrangement.spacedBy(PANE_GAP)) {
+                if (landscape) Spacer(Modifier.weight(LEFT_SHARE))
+                BottomColumn(
+                    Modifier.weight(if (landscape) 1f - LEFT_SHARE else 1f)
+                        .padding(bottom = if (landscape) 0.dp else (BAR_HEIGHT + HOME_GAP).dp),
+                ) { SearchPanel(viewModel, actions, launch, openMenu) }
             }
-            searchBar()
+        }
+        Row(aboveKeyboard, Arrangement.spacedBy(PANE_GAP), Alignment.Bottom) {
+            Box(Modifier.weight(if (landscape) LEFT_SHARE else 1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(HOME_GAP.dp)) {
+                    SearchBar(
+                        focus = searchFocus,
+                        query = viewModel.query,
+                        onQueryChange = viewModel::search,
+                        onSubmit = {
+                            val best = viewModel.results.firstOrNull()
+                            when {
+                                viewModel.query.isBlank() -> focus.clearFocus()
+                                best != null -> launch(best, null)
+                                viewModel.sum != null -> viewModel.sum?.let(actions::copy)
+                                else -> actions.searchWeb(viewModel.query.trim())
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    when {
+                        mode == Mode.HOME -> BarButton(R.drawable.ic_tune, R.string.settings) { viewModel.sheet = Sheet.Settings }
+                        viewModel.query.isNotEmpty() -> BarButton(R.drawable.ic_close, R.string.clear_search, viewModel::reset)
+                        else -> BarButton(R.drawable.ic_close, R.string.back_home, viewModel::reset)
+                    }
+                }
+                viewModel.undo?.let { UndoBar(it, viewModel::dismissUndo, Modifier.matchParentSize()) }
+            }
+            if (landscape) Spacer(Modifier.weight(1f - LEFT_SHARE))
         }
     }
 
     viewModel.sheet?.let { SheetHost(it, viewModel, widgets, actions, settingsFile) }
 }
 
-private data class PinDrag(val key: String, val position: Offset)
+private val Preferences.shownWidgetHeight get() = widgetHeight.dp.toFloat().takeIf { widgets.isNotEmpty() }
 
-private fun slotAt(position: Offset, slot: Size): Int {
-    val column = (position.x / slot.width).toInt().coerceIn(0, PIN_COLUMNS - 1)
-    return (position.y / slot.height).toInt().coerceAtLeast(0) * PIN_COLUMNS + column
-}
-
-private fun List<AppEntry>.withMoved(key: String, slot: Int): List<AppEntry> {
-    val moved = firstOrNull { it.key == key } ?: return this
-    return (this - moved).toMutableList().apply { add(slot.coerceAtMost(size), moved) }
-}
+/** Gathers its content at the bottom; spare room goes to the top, out of the thumb's way. */
+@Composable
+private fun BottomColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxSize(), Arrangement.spacedBy(HOME_GAP.dp, Alignment.Bottom), content = content)
 
 @Composable
-private fun PinnedApps(
-    apps: List<AppEntry>,
-    fit: TopFit,
+private fun FadingIn(visible: Boolean, exit: ExitTransition = fadeOut(tween(FADE_MILLIS / 2)), content: @Composable () -> Unit) =
+    AnimatedVisibility(visible, enter = fadeIn(tween(FADE_MILLIS)), exit = exit) { content() }
+
+/** Keeps something at its size but out of sight, out of reach and silent, which spares widgets from being set up again. */
+@Composable
+private fun Modifier.shownIf(shown: Boolean): Modifier {
+    val opacity by animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) FADE_MILLIS else FADE_MILLIS / 2), label = "shown")
+    return this
+        .then(if (shown) Modifier else Modifier.clearAndSetSemantics { })
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { if (shown || opacity > 0f) placeable.place(0, 0) }
+        }
+        .graphicsLayer { alpha = opacity }
+}
+
+/** The way into the full list for those who don't know the index, or can't slide along it. */
+@Composable
+private fun AllApps(count: Int, onOpen: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().height(40.dp).interactive(press).clickable(press, null, role = Role.Button, onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { Heading(stringResource(R.string.all_apps), count) }
+}
+
+/** What matches the search, or the apps opened most while nothing is typed. The closest match is nearest to the thumb. */
+@Composable
+private fun ColumnScope.SearchPanel(
+    viewModel: LauncherViewModel,
+    actions: SystemActions,
     onLaunch: (AppEntry, Rect?) -> Unit,
     onMenu: (AppEntry) -> Unit,
-    onDrag: () -> Unit,
-    onOrder: (List<String>) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    if (apps.isEmpty()) return
-    var drag by remember { mutableStateOf<PinDrag?>(null) }
-    val current by rememberUpdatedState(apps)
-    val startDrag by rememberUpdatedState(onDrag)
-    val saveOrder by rememberUpdatedState(onOrder)
-    BoxWithConstraints(modifier) {
-        val iconSize = min(48.dp, maxWidth / PIN_COLUMNS * 0.8f)
-        val slot = Size(constraints.maxWidth / PIN_COLUMNS.toFloat(), with(LocalDensity.current) { fit.pinRow.dp.toPx() })
-        val shown = drag?.let { apps.withMoved(it.key, slotAt(it.position, slot)) } ?: apps
-        Column(
-            Modifier.pointerInput(slot) {
-                awaitEachGesture {
-                    // Watching from the outside: the pressed app opens its menu as usual, and moving on turns that into a drag.
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val app = current.getOrNull(slotAt(down.position, slot)) ?: return@awaitEachGesture
-                    suspend fun AwaitPointerEventScope.next() =
-                        awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }?.takeIf { it.pressed }
-
-                    fun PointerInputChange.isAway() = (position - down.position).getDistance() > viewConfiguration.touchSlop
-                    val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                        while (true) if (next()?.isAway() != false) break
-                    }
-                    if (endedEarly != null) return@awaitEachGesture
-                    try {
-                        while (true) {
-                            val change = next() ?: break
-                            if (drag == null && !change.isAway()) continue
-                            if (drag == null) startDrag()
-                            change.consume()
-                            drag = PinDrag(app.key, change.position)
-                        }
-                        drag?.let { end -> saveOrder(current.withMoved(end.key, slotAt(end.position, slot)).map(AppEntry::key)) }
-                    } finally {
-                        drag = null
-                    }
-                }
-            },
-        ) {
-            shown.chunked(PIN_COLUMNS).forEachIndexed { rowIndex, row ->
-                Row(Modifier.fillMaxWidth().zIndex(if (row.any { it.key == drag?.key }) 1f else 0f)) {
-                    row.forEachIndexed { column, app ->
-                        key(app.key) {
-                            val held = drag?.takeIf { it.key == app.key }
-                            val lift = if (held == null) Modifier else Modifier.zIndex(1f).graphicsLayer {
-                                translationX = held.position.x - (column + 0.5f) * slot.width
-                                translationY = held.position.y - (rowIndex + 0.5f) * slot.height
-                                scaleX = 1.12f
-                                scaleY = 1.12f
-                            }
-                            AppCell(
-                                app = app,
-                                iconSize = iconSize,
-                                showLabel = fit.pinLabels,
-                                onLaunch = onLaunch,
-                                onMenu = onMenu,
-                                modifier = Modifier.weight(1f).height(fit.pinRow.dp).then(lift),
-                                lifted = held != null,
-                            )
-                        }
-                    }
-                    repeat(PIN_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
+    val query = viewModel.query.trim()
+    val apps = if (query.isEmpty()) viewModel.frequent else viewModel.results
+    if (query.isNotEmpty()) {
+        SlabAction(stringResource(R.string.search_web, query), quiet = apps.isNotEmpty() || viewModel.sum != null) { actions.searchWeb(query) }
     }
+    if (apps.isNotEmpty()) {
+        Heading(
+            stringResource(if (query.isEmpty()) R.string.frequent_apps else R.string.search_results),
+            apps.size,
+            Modifier.semantics(mergeDescendants = true) { heading() },
+        )
+        ResultList(
+            apps = apps,
+            query = query,
+            fresh = viewModel.fresh,
+            markFirst = query.isNotEmpty(),
+            onClose = viewModel::reset,
+            onLaunch = onLaunch,
+            onMenu = onMenu,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    } else if (viewModel.loaded && query.isNotEmpty() && viewModel.sum == null) {
+        Label(
+            stringResource(R.string.no_apps_found),
+            Modifier.fillMaxWidth().padding(16.dp),
+            size = 15.sp,
+            color = LocalPalette.current.muted,
+            align = TextAlign.Center,
+            maxLines = 2,
+        )
+    }
+    viewModel.sum?.let { SumResult(it) { actions.copy(it) } }
 }
 
 @Composable
-private fun WidgetStrip(ids: List<Int>, height: Dp, widgets: WidgetController) {
+private fun WidgetStrip(ids: List<Int>, height: Dp, widgets: WidgetController, shown: Boolean) {
     if (ids.isEmpty()) return
     val frame = LocalPalette.current.muted
     Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -389,6 +410,8 @@ private fun WidgetStrip(ids: List<Int>, height: Dp, widgets: WidgetController) {
                             factory = { widgets.createView(id) },
                             modifier = Modifier.fillMaxSize(),
                             update = {
+                                // Compose stops drawing it behind the list, but only this hides it from screen readers.
+                                it.visibility = if (shown) View.VISIBLE else View.INVISIBLE
                                 @Suppress("DEPRECATION") // The replacement needs Android 12.
                                 it.updateAppWidgetSize(Bundle(), widthDp, heightDp, widthDp, heightDp)
                             },
@@ -400,41 +423,27 @@ private fun WidgetStrip(ids: List<Int>, height: Dp, widgets: WidgetController) {
     }
 }
 
-/** What the app field shows and how much of it there is. It replaces a plain divider, so it stays thin. */
+/** An action of its own: a dark slab that ends in a yellow arrow, or a plain one where something else matters more. */
 @Composable
-private fun FieldTitle(title: String, count: Int) {
-    val palette = LocalPalette.current
-    val size = with(LocalDensity.current) { 11.sp.toDp().coerceAtMost(12.dp).toSp() }
-    Row(
-        Modifier.fillMaxWidth().height(FIELD_TITLE.dp).semantics(mergeDescendants = true) { heading() },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TitleMark(size)
-        Label(title, size = size, weight = FontWeight.Bold, font = TechFont)
-        Spacer(Modifier.weight(1f).height(1.dp).background(palette.line))
-        Spacer(Modifier.size(width = 28.dp, height = 6.dp).hatch(palette.muted))
-        Label("$count", size = size, weight = FontWeight.Bold, font = TechFont)
-    }
-}
-
-/** A main action: a dark slab that ends in a yellow arrow. */
-@Composable
-private fun SlabAction(text: String, onClick: () -> Unit) {
+private fun SlabAction(text: String, quiet: Boolean = false, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    val palette = LocalPalette.current
-    OnDock {
+    val page = LocalPalette.current
+    val slab: @Composable () -> Unit = {
+        val palette = LocalPalette.current
+        val fill = if (quiet) Modifier.background(page.surface, BarShape).border(1.dp, page.line, BarShape) else Modifier.background(page.dock, BarShape)
         Row(
-            Modifier.fillMaxWidth().height(42.dp).background(palette.dock, BarShape).clip(BarShape).interactive(press)
+            Modifier.fillMaxWidth().height(44.dp).then(fill).clip(BarShape).interactive(press)
                 .clickable(press, null, role = Role.Button, onClick = onClick),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Label(text, Modifier.weight(1f).padding(horizontal = 14.dp), size = 14.sp, weight = FontWeight.Medium)
-            Box(Modifier.width(48.dp).fillMaxHeight().background(palette.accent), contentAlignment = Alignment.Center) {
-                LineIcon(R.drawable.ic_arrow, null, color = palette.onAccent)
-            }
+            Label(text, Modifier.weight(1f).padding(horizontal = 14.dp), size = 15.sp, weight = FontWeight.Medium)
+            Box(
+                Modifier.width(BAR_HEIGHT.dp).fillMaxHeight().then(if (quiet) Modifier else Modifier.background(palette.accent)),
+                contentAlignment = Alignment.Center,
+            ) { LineIcon(R.drawable.ic_arrow, null, color = if (quiet) palette.muted else palette.onAccent) }
         }
     }
+    if (quiet) slab() else OnDock(slab)
 }
 
 /** The answer to a sum typed into the search box, large enough to read at a glance. Tapping copies it. */
@@ -490,57 +499,52 @@ private fun UndoBar(undo: Undo, onDone: () -> Unit, modifier: Modifier) {
 private fun SearchBar(
     focus: FocusRequester,
     query: String,
-    section: String?,
     onQueryChange: (String) -> Unit,
-    onClear: () -> Unit,
     onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
     val hint = stringResource(R.string.search)
     var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().height(48.dp)
-            .background(palette.surface, BarShape)
-            .border(1.dp, if (focused) palette.text else palette.line, BarShape)
-            .padding(end = 6.dp),
+        modifier.height(BAR_HEIGHT.dp)
+            .background(palette.surface, ControlShape)
+            .border(1.dp, if (focused) palette.text else palette.line, ControlShape)
+            .padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.width(48.dp).fillMaxHeight().background(palette.accent).border(1.dp, palette.onAccent),
+            Modifier.width(BAR_HEIGHT.dp).fillMaxHeight().background(palette.accent, ControlShape).border(1.dp, palette.onAccent, ControlShape),
             contentAlignment = Alignment.Center,
         ) { LineIcon(R.drawable.ic_search, null, color = palette.onAccent) }
         Spacer(Modifier.width(12.dp))
-        if (section != null) {
-            Label(
-                section,
-                Modifier.background(palette.accent, TagShape).border(1.dp, palette.onAccent, TagShape)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                color = palette.onAccent,
-                weight = FontWeight.Bold,
-                font = TechFont,
-            )
-            Spacer(Modifier.width(8.dp))
-        }
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = hint },
             singleLine = true,
-            textStyle = TextStyle(color = palette.text, fontSize = 15.sp),
+            textStyle = TextStyle(color = palette.text, fontSize = 16.sp),
             cursorBrush = SolidColor(palette.text),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
             decorationBox = { field ->
                 Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Label(hint, size = 15.sp, color = palette.muted)
+                    if (query.isEmpty()) Label(hint, size = 16.sp, color = palette.muted)
                     field()
                 }
             },
         )
-        if (query.isNotEmpty()) {
-            IconButton(R.drawable.ic_close, stringResource(R.string.clear_search), onClear)
-        } else if (section != null) {
-            IconButton(R.drawable.ic_close, stringResource(R.string.clear_section), onClear)
-        }
     }
+}
+
+/** The one button next to the search box: settings at home, the way back everywhere else. */
+@Composable
+private fun BarButton(@DrawableRes icon: Int, @StringRes description: Int, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    val palette = LocalPalette.current
+    Box(
+        Modifier.size(BAR_HEIGHT.dp).background(palette.surface, BarShape).border(1.dp, palette.line, BarShape)
+            .clip(BarShape).interactive(press).clickable(press, null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { LineIcon(icon, stringResource(description)) }
 }

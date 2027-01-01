@@ -33,6 +33,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -70,16 +71,17 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLauncherApps
 
 /**
- * Draws the real home screen at several sizes and checks that every app is on it. Sizes leave out the
- * system bars, which don't exist here. Pictures land in build/ui-screenshots.
+ * Draws the real home screen at several sizes and checks that the pinned apps fit on it and that the index leads to
+ * every other app. Sizes leave out the system bars, which don't exist here. Pictures land in build/ui-screenshots.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [30])
-class OneScreenTest {
+class HomeScreenTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
@@ -123,7 +125,7 @@ class OneScreenTest {
             .putBoolean("dark", dark)
             .commit()
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.waitUntil(20_000) { appCells().size >= apps.coerceAtMost(1) }
+        compose.waitUntil(20_000) { withViewModel { model -> model.visible.size >= apps } }
         compose.waitUntil(20_000) { withViewModel { model -> model.visible.none { it.icon == null } } }
         compose.waitForIdle()
         scenario.onActivity {
@@ -139,31 +141,48 @@ class OneScreenTest {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes()
             .filter { SemanticsActions.SetText !in it.config }
 
-    private fun save(name: String) {
+    private fun save(name: String, more: (Canvas) -> Unit = {}) {
         val file = File("build/ui-screenshots/$name.png").apply { parentFile!!.mkdirs() }
         lateinit var image: Bitmap
+        lateinit var canvas: Canvas
         scenario.onActivity {
             val view = it.window.decorView
             image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(image))
+            view.draw(Canvas(image).also { canvas = it })
+            more(canvas)
         }
         file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** Every app is drawn, whole, and nothing can scroll. */
-    private fun assertOneScreen(apps: Int) {
+    /** A sheet is a window of its own, drawn over the screen here. */
+    private fun saveWithSheet(name: String) {
+        val dialog = ShadowDialog.getLatestDialog().window!!.decorView
+        save(name) { canvas -> dialog.draw(canvas) }
+    }
+
+    private fun screen() = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
+
+    /** Everything on the home screen is drawn, whole, and nothing can scroll. */
+    private fun assertHomeFits(pins: Int) {
         val cells = appCells()
-        assertEquals(apps, cells.size)
-        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        cells.forEach { cell ->
-            val whole = cell.size
-            val seen = cell.boundsInRoot
-            assertTrue("${cell.config.getOrNull(SemanticsProperties.ContentDescription)} is cut off at $seen", seen.height >= whole.height - 1 && seen.width >= whole.width - 1)
-            assertTrue(seen.bottom <= screen.bottom && seen.right <= screen.right)
+        assertEquals(pins, cells.size)
+        val others = listOf("Open alarms", "アラームを開く").flatMap { label ->
+            compose.onAllNodes(SemanticsMatcher("opens with $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label })
+                .fetchSemanticsNodes()
         }
-        cells.forEachIndexed { i, a ->
-            cells.drop(i + 1).forEach { b -> assertTrue("Cells overlap", a.boundsInRoot.deflate(1f).overlaps(b.boundsInRoot.deflate(1f)).not()) }
+        assertEquals("The clock is there", 1, others.size)
+        val parts = cells + others
+        parts.forEach { part ->
+            val whole = part.size
+            val seen = part.boundsInRoot
+            assertTrue("${part.config.getOrNull(SemanticsProperties.Text)} is cut off at $seen", seen.height >= whole.height - 1 && seen.width >= whole.width - 1)
+            assertTrue(seen.top >= 0f && seen.bottom <= screen().bottom && seen.right <= screen().right)
         }
+        parts.forEachIndexed { i, a ->
+            parts.drop(i + 1).forEach { b -> assertTrue("Parts overlap", a.boundsInRoot.deflate(1f).overlaps(b.boundsInRoot.deflate(1f)).not()) }
+        }
+        val smallest = 44 * app.resources.displayMetrics.density - 1
+        assertTrue("Easy to hit", cells.all { it.size.height >= smallest })
         val scrolling = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)).fetchSemanticsNodes()
             .filter { node ->
                 val range = node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
@@ -172,12 +191,40 @@ class OneScreenTest {
         assertTrue("Something scrolls", scrolling.isEmpty())
     }
 
+    private fun SemanticsNode.name() = config.getOrNull(SemanticsProperties.Text)?.first()?.text
+
+    private fun goTo(letter: String) {
+        compose.onNodeWithContentDescription(letter).performTouchInput { click() }
+        compose.waitForIdle()
+    }
+
+    /** Goes through the index and checks that it leads to every app. */
+    private fun assertTheIndexLeadsEverywhere() {
+        val expected = withViewModel { model -> model.visible.map(AppEntry::label).toSet() }
+        val seen = HashSet<String?>()
+        for (section in withViewModel { it.sections }) {
+            goTo(section)
+            val first = withViewModel { model -> model.visible.first { it.section == section }.label }
+            val shown = appCells().filter { it.boundsInRoot.height >= it.size.height - 1 }.mapTo(HashSet()) { it.name() }
+            assertTrue("$first shows after picking $section: $shown", first in shown)
+            seen += shown
+        }
+        assertEquals(expected, seen)
+        withViewModel { it.reset() }
+        compose.waitForIdle()
+    }
+
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi")
     fun ordinaryPhone() {
         open(apps = 90, pins = 5, widgets = 1, height = WidgetHeight.MEDIUM)
         save("phone-light")
-        assertOneScreen(90)
+        assertHomeFits(5)
+        goTo("M")
+        save("phone-list")
+        withViewModel { it.reset() }
+        assertTheIndexLeadsEverywhere()
+        assertHomeFits(5)
     }
 
     @Test
@@ -185,7 +232,11 @@ class OneScreenTest {
     fun ordinaryPhoneDark() {
         open(apps = 34, pins = 5, widgets = 0, dark = true)
         save("phone-dark-few")
-        assertOneScreen(34)
+        assertHomeFits(5)
+        goTo("か")
+        save("phone-dark-list")
+        withViewModel { it.reset() }
+        assertTheIndexLeadsEverywhere()
     }
 
     @Test
@@ -193,7 +244,8 @@ class OneScreenTest {
     fun smallPhoneWithEverything() {
         open(apps = 90, pins = 10, widgets = 2)
         save("small-full")
-        assertOneScreen(90)
+        assertHomeFits(10)
+        assertTheIndexLeadsEverywhere()
     }
 
     @Test
@@ -201,7 +253,11 @@ class OneScreenTest {
     fun landscapeWithEverything() {
         open(apps = 120, pins = 10, widgets = 2)
         save("landscape-full")
-        assertOneScreen(120)
+        assertHomeFits(10)
+        goTo("G")
+        save("landscape-list")
+        withViewModel { it.reset() }
+        assertTheIndexLeadsEverywhere()
     }
 
     @Test
@@ -209,7 +265,8 @@ class OneScreenTest {
     fun smallLandscape() {
         open(apps = 90, pins = 10, widgets = 0)
         save("landscape-small")
-        assertOneScreen(90)
+        assertHomeFits(10)
+        assertTheIndexLeadsEverywhere()
     }
 
     @Test
@@ -217,7 +274,11 @@ class OneScreenTest {
     fun tablet() {
         open(apps = 150, pins = 10, widgets = 2)
         save("tablet")
-        assertOneScreen(150)
+        assertHomeFits(10)
+        goTo("M")
+        save("tablet-list")
+        withViewModel { it.reset() }
+        assertTheIndexLeadsEverywhere()
     }
 
     @Test
@@ -225,20 +286,77 @@ class OneScreenTest {
     fun hugeText() {
         open(apps = 90, pins = 10, widgets = 1, height = WidgetHeight.MEDIUM)
         save("huge-text")
-        assertOneScreen(90)
+        assertHomeFits(10)
+        goTo("M")
+        save("huge-text-list")
+        withViewModel { it.reset() }
+        assertTheIndexLeadsEverywhere()
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h592dp-xhdpi")
-    fun anOverviewTapEnlargesInsteadOfLaunching() {
-        open(apps = 90, pins = 10, widgets = 2)
-        compose.onAllNodesWithContentDescription("Maps 1").onFirst().performClick()
+    @Config(qualifiers = "ar-w411dp-h850dp-ldrtl-xhdpi")
+    fun rightToLeftLanguagesGetTheIndexOnTheLeft() {
+        open(apps = 90, pins = 5, widgets = 0)
+        save("rtl")
+        assertHomeFits(5)
+        val index = compose.onNodeWithContentDescription("M").fetchSemanticsNode().boundsInRoot
+        assertTrue(index.center.x < screen().width / 4)
+        assertTheIndexLeadsEverywhere()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun slidingAlongTheIndexBringsEachSectionToTheFinger() {
+        open(apps = 90, pins = 5, widgets = 0)
+        fun letter(name: String) = compose.onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot.center
+        fun row(name: String) = compose.onNodeWithText(name).fetchSemanticsNode().boundsInRoot
+        val k = letter("K")
+        val p = letter("P")
+        compose.onRoot().performTouchInput { down(k) }
         compose.waitForIdle()
-        save("small-enlarged")
-        assertEquals(null, shadowOf(app).nextStartedActivity)
-        compose.onNodeWithContentDescription("Show all apps").performClick()
+        assertTrue("The list opens under the finger, before it lifts", withViewModel { it.listing })
+        assertTrue("${row("Keep")} is beside $k", k.y in row("Keep").top..row("Keep").bottom)
+        compose.onRoot().performTouchInput { moveTo(p) }
         compose.waitForIdle()
-        assertOneScreen(90)
+        save("sliding")
+        assertEquals("P", withViewModel { it.section })
+        assertTrue("${row("Photos")} is beside $p", p.y in row("Photos").top..row("Photos").bottom)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Photos").assertExists()
+
+        goTo("P")
+        assertFalse("The same letter again goes back", withViewModel { it.listing })
+        assertHomeFits(5)
+
+        val pins = letter("Back to pinned apps")
+        compose.onRoot().performTouchInput { down(k); moveTo(pins) }
+        compose.waitForIdle()
+        assertFalse("So does the top of the index", withViewModel { it.listing })
+        compose.onRoot().performTouchInput { up() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h850dp-xhdpi")
+    fun theListOpensWithoutTheIndexAndClosesWhenPulledDown() {
+        open(apps = 90, pins = 5, widgets = 0)
+        compose.onNodeWithText("All apps").performClick()
+        compose.waitForIdle()
+        save("list-top")
+        compose.onNodeWithText("Alarm").assertExists()
+        goTo("M")
+        val middle = screen().center
+        compose.onRoot().performTouchInput { swipe(middle, middle - Offset(0f, 200f), 400) }
+        compose.waitForIdle()
+        assertTrue("Scrolling stays in the list", withViewModel { it.listing })
+        assertEquals("but leaves the letter", null, withViewModel { it.section })
+        repeat(12) {
+            if (!withViewModel { it.listing }) return@repeat
+            compose.onRoot().performTouchInput { swipe(middle - Offset(0f, 400f), middle + Offset(0f, 500f), 300) }
+            compose.waitForIdle()
+        }
+        assertFalse("Past the top, it closes", withViewModel { it.listing })
+        assertHomeFits(5)
     }
 
     @Test
@@ -250,6 +368,17 @@ class OneScreenTest {
         save("search")
         compose.onAllNodes(hasText("LINE")).onFirst().assertExists()
         compose.onNodeWithText("Maps").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextReplacement("a")
+        compose.waitForIdle()
+        save("search-many")
+        val best = withViewModel { it.results.first().label }
+        val lowest = appCells().maxBy { it.boundsInRoot.bottom }
+        assertEquals("The best match is closest to the search box", best, lowest.name())
+        compose.onNodeWithText("Search the web for “a”").assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement("qqqq")
+        compose.waitForIdle()
+        save("search-none")
+        compose.onNodeWithText("No matching apps").assertExists()
     }
 
     @Test
@@ -261,7 +390,10 @@ class OneScreenTest {
         NotificationDots.apps = setOf("test.app" to Process.myUserHandle())
         compose.waitForIdle()
         save("dots")
-        compose.onAllNodes(dotted).assertCountEquals(90)
+        compose.onAllNodes(dotted).assertCountEquals(5)
+        goTo("M")
+        save("dots-list")
+        assertTrue(appCells().isNotEmpty() && appCells().all { it.config.getOrNull(SemanticsProperties.StateDescription) == "Has notifications" })
         NotificationDots.apps = emptySet()
         compose.waitForIdle()
         compose.onAllNodes(dotted).assertCountEquals(0)
@@ -274,7 +406,7 @@ class OneScreenTest {
         PinnedShortcuts.pinned =
             listOf(ShortcutInfo.Builder(app, "note\n1").setShortLabel("Zebra note").setIntent(Intent("x")).build())
         open(apps = 20, pins = 5, widgets = 0)
-        assertOneScreen(21)
+        goTo("Z")
         compose.onNodeWithText("Zebra note").performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onNodeWithText("Remove shortcut").assertExists()
@@ -282,13 +414,17 @@ class OneScreenTest {
         compose.onNodeWithText("Pin").performClick()
         compose.waitForIdle()
         scenario.onActivity { assertEquals(6, ViewModelProvider(it)[LauncherViewModel::class.java].pinned.size) }
-        assertOneScreen(21)
+        withViewModel { it.reset() }
+        compose.waitForIdle()
+        assertHomeFits(6)
 
         scenario.onActivity {
             val viewModel = ViewModelProvider(it)[LauncherViewModel::class.java]
             viewModel.removeShortcut(viewModel.pinned.last())
         }
-        compose.waitUntil(20_000) { appCells().size == 20 }
+        compose.waitUntil(20_000) { withViewModel { it.visible.size } == 20 }
+        compose.waitForIdle()
+        assertHomeFits(5)
     }
 
     @Test
@@ -395,6 +531,9 @@ class OneScreenTest {
     @Config(qualifiers = "w411dp-h850dp-xhdpi")
     fun renamedAppsMoveAndStayFindable() {
         open(apps = 24, pins = 0, widgets = 0)
+        save("no-pins")
+        compose.onNodeWithText("Apps you pin appear here", substring = true).assertExists()
+        goTo("M")
         compose.onNodeWithText("Maps").performTouchInput { longClick() }
         compose.onNodeWithText("Rename").performClick()
         compose.waitForIdle()
@@ -403,7 +542,7 @@ class OneScreenTest {
         compose.waitForIdle()
         assertEquals("Atlas new", withViewModel { it.visible[1].label })
         for (query in listOf("atlas", "maps")) {
-            assertEquals("Atlas new", withViewModel { it.search(query); it.field.first().label })
+            assertEquals("Atlas new", withViewModel { it.search(query); it.results.first().label })
         }
         assertEquals("Atlas new", PreferenceStore(app).current.names.values.single())
         withViewModel { it.reset(); it.rename(it.visible[1].key, " ") }
@@ -414,14 +553,14 @@ class OneScreenTest {
     @Config(qualifiers = "w411dp-h850dp-xhdpi")
     fun oftenOpenedAppsComeFirstAmongEqualMatches() {
         open(apps = 60, pins = 0, widgets = 0)
-        assertEquals("Camera", withViewModel { it.search("ca"); it.field.first().label })
+        assertEquals("Camera", withViewModel { it.search("ca"); it.results.first().label })
         withViewModel { model ->
             val second = model.visible.first { it.label == "Camera 1" }
             model.recordLaunch(second)
-            assertEquals("Results hold still during a search", "Camera", model.field.first().label)
+            assertEquals("Results hold still during a search", "Camera", model.results.first().label)
             model.reset()
             model.search("ca")
-            assertEquals("Camera 1", model.field.first().label)
+            assertEquals("Camera 1", model.results.first().label)
         }
     }
 
@@ -440,6 +579,9 @@ class OneScreenTest {
             model.reset()
         }
         assertEquals(listOf("Zoom", "Alarm"), withViewModel { it.frequent.map(AppEntry::label) })
+        showKeyboard(true)
+        save("frequent")
+        assertEquals(listOf("Alarm", "Zoom"), appCells().sortedBy { it.boundsInRoot.top }.map { it.name() })
     }
 
     @Test
@@ -455,29 +597,37 @@ class OneScreenTest {
         compose.waitUntil(20_000) { icons().zip(before).none { (now, then) -> now === then } }
         assertTrue("The old icons stay until the new ones are ready", icons().none { it == null })
         assertEquals(IconStyle.Monochrome, PreferenceStore(app).current.icons)
-        assertOneScreen(20)
+        assertHomeFits(5)
     }
 
     @Test
     @Config(qualifiers = "w411dp-h850dp-xhdpi")
-    fun swipingUpSearchesAndSwipingDownGoesBack() {
+    fun swipingUpSearchesDownGoesBackAndSidewaysOpensTheMenu() {
         open(apps = 60, pins = 5, widgets = 0)
-        val app = compose.onNodeWithContentDescription("Maps").fetchSemanticsNode().boundsInRoot.center
+        val center = compose.onNodeWithText("Camera").fetchSemanticsNode().boundsInRoot.center
         fun swipe(by: Offset) {
-            compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipe(app, app + by, 200) }
+            compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipe(center, center + by, 200) }
             compose.waitForIdle()
         }
-        swipe(Offset(300f, -60f))
-        compose.onNode(hasSetTextAction()).assertIsNotFocused()
+        swipe(Offset(30f, -10f))
+        assertEquals("Too short to mean anything", null, withViewModel { it.sheet })
+        for (direction in listOf(1, -1)) {
+            swipe(Offset(300f * direction, -60f))
+            compose.onNode(hasSetTextAction()).assertIsNotFocused()
+            assertEquals("Camera", withViewModel { model -> (model.sheet as Sheet.AppMenu).let { model.app(it.key)!!.label } })
+            withViewModel { it.sheet = null }
+            compose.waitForIdle()
+        }
         swipe(Offset(20f, -300f))
         compose.onNode(hasSetTextAction()).assertIsFocused()
-        assertEquals("The app under the finger stays closed", null, shadowOf(this.app).nextStartedActivity)
+        assertEquals("The app under the finger stays closed", null, shadowOf(app).nextStartedActivity)
 
-        withViewModel { it.showSection("M") }
+        withViewModel { it.search("ma") }
         compose.waitForIdle()
         swipe(Offset(0f, 300f))
-        assertEquals(null, withViewModel { it.section })
+        assertEquals("", withViewModel { it.query })
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
+        assertHomeFits(5)
     }
 
     @Test
@@ -494,21 +644,24 @@ class OneScreenTest {
         compose.waitForIdle()
         assertEquals("It returns to its old place", before, pins())
 
+        goTo("M")
         compose.onNodeWithText("Maps").performTouchInput { longClick() }
+        compose.waitForIdle()
+        saveWithSheet("app-menu")
         compose.onNodeWithText("隠す").performClick()
         compose.waitForIdle()
         save("undo")
-        assertOneScreen(29)
+        compose.onNodeWithText("Maps").assertDoesNotExist()
+        assertEquals(29, withViewModel { it.visible.size })
         compose.onNodeWithText("元に戻す").performClick()
         compose.waitForIdle()
-        assertOneScreen(30)
+        assertEquals(30, withViewModel { it.visible.size })
 
         withViewModel { it.hide(it.visible.first().key) }
         compose.onNodeWithText("元に戻す").assertExists()
         compose.mainClock.advanceTimeBy(7_000)
         compose.waitForIdle()
         compose.onNodeWithText("元に戻す").assertDoesNotExist()
-        assertOneScreen(29)
     }
 
     @Test
@@ -524,15 +677,17 @@ class OneScreenTest {
             },
         )
         open(apps = 90, pins = 5, widgets = 0)
-        compose.onAllNodes(marked).assertCountEquals(85)
+        compose.onAllNodes(marked).assertCountEquals(5)
+        assertHomeFits(5)
+        goTo("M")
         save("new-apps")
-        assertOneScreen(90)
+        assertEquals(appCells().size, compose.onAllNodes(marked).fetchSemanticsNodes().size)
         withViewModel { model ->
-            model.recordLaunch(model.visible.first { it.label == "Maps" })
+            model.recordLaunch(model.visible.first { it.label == "Camera" })
             model.reset()
         }
         compose.waitForIdle()
-        compose.onAllNodes(marked).assertCountEquals(84)
+        compose.onAllNodes(marked).assertCountEquals(4)
     }
 
     @Test
@@ -563,7 +718,8 @@ class OneScreenTest {
     @Config(qualifiers = "w411dp-h850dp-xhdpi", shadows = [Launches::class])
     fun anAppOpensOutOfItsIcon() {
         open(apps = 30, pins = 5, widgets = 0)
-        for (name in listOf("Maps", "Camera")) {
+        for (name in listOf("Camera", "Maps")) {
+            if (name == "Maps") goTo("M")
             val cell = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
             compose.onNodeWithText(name).performClick()
             val from = Launches.from!!
@@ -637,9 +793,10 @@ class OneScreenTest {
         }
         open(apps = 20, pins = 5, widgets = 0)
         deliver(LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT, request)
-        assertEquals(20, appCells().size)
+        assertEquals(20, withViewModel { it.visible.size })
         compose.onNodeWithText("Add to home").performClick()
-        compose.waitUntil(20_000) { appCells().size == 21 }
+        compose.waitUntil(20_000) { withViewModel { it.visible.size } == 21 }
+        goTo("Z")
         compose.onNodeWithText("Zebra note").assertExists()
     }
 
@@ -649,6 +806,7 @@ class OneScreenTest {
         open(apps = 90, pins = 5, widgets = 1)
         compose.onNodeWithContentDescription("設定").performClick()
         compose.waitForIdle()
+        saveWithSheet("settings")
         compose.onNodeWithText("端末に合わせる").performClick()
         compose.waitForIdle()
         assertEquals(false, app.getSharedPreferences("home", Context.MODE_PRIVATE).contains("dark"))

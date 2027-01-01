@@ -15,6 +15,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -118,76 +117,56 @@ private fun clockText(time: String) = buildAnnotatedString {
     withStyle(small) { append(time.substring(digits.last + 1)) }
 }
 
+/** The clock and what goes with it. Everything here only informs; tapping a part opens the app behind it. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatusHeader(
-    dark: Boolean,
     compact: Boolean,
-    onThemeChange: (Boolean) -> Unit,
     onOpenAlarms: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenBattery: () -> Unit,
-    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val status = rememberDeviceStatus()
     val palette = LocalPalette.current
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
             Spacer(
-                Modifier.padding(vertical = 5.dp).width(7.dp).fillMaxHeight()
-                    .background(palette.accent).border(1.dp, if (dark) palette.accent else palette.onAccent),
+                Modifier.padding(vertical = 7.dp).width(7.dp).fillMaxHeight()
+                    .background(palette.accent).border(1.dp, if (palette === DarkPalette) palette.accent else palette.onAccent),
             )
             val clockPress = remember { MutableInteractionSource() }
-            // Past this size the clock would push the buttons away without becoming any easier to read.
+            // Past this size the clock would take room from the apps without becoming any easier to read.
             val clockSize = with(LocalDensity.current) {
-                (if (compact) 32.sp else 44.sp).toDp().coerceAtMost(if (compact) 40.dp else 64.dp).toSp()
+                (if (compact) 36.sp else 60.sp).toDp().coerceAtMost(if (compact) 44.dp else 76.dp).toSp()
             }
-            Box(Modifier.weight(1f)) {
-                BasicText(
-                    text = remember(status.time) { clockText(status.time) },
-                    style = TextStyle(
-                        color = palette.text,
-                        fontSize = clockSize,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = TechFont,
-                        fontFeatureSettings = "tnum",
-                        lineHeight = 1.em,
-                    ),
-                    maxLines = 1,
-                    modifier = Modifier.interactive(clockPress).clickable(
-                        clockPress, null, onClickLabel = stringResource(R.string.open_clock), onClick = onOpenAlarms,
-                    ).padding(horizontal = 9.dp),
-                )
-            }
-            val themePress = remember { MutableInteractionSource() }
-            val themeState = stringResource(if (dark) R.string.state_dark else R.string.state_light)
-            Box(
-                Modifier.size(42.dp).roundKey(themePress)
-                    .toggleable(dark, themePress, null, role = Role.Switch, onValueChange = onThemeChange)
-                    .semantics { stateDescription = themeState },
-                contentAlignment = Alignment.Center,
-            ) {
-                LineIcon(
-                    if (dark) R.drawable.ic_sun else R.drawable.ic_moon,
-                    stringResource(if (dark) R.string.theme_to_light else R.string.theme_to_dark),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            val settingsPress = remember { MutableInteractionSource() }
-            Box(
-                Modifier.size(42.dp).roundKey(settingsPress)
-                    .clickable(settingsPress, null, role = Role.Button, onClick = onOpenSettings),
-                contentAlignment = Alignment.Center,
-            ) { LineIcon(R.drawable.ic_tune, stringResource(R.string.settings)) }
+            BasicText(
+                text = remember(status.time) { clockText(status.time) },
+                style = TextStyle(
+                    color = palette.text,
+                    fontSize = clockSize,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = TechFont,
+                    fontFeatureSettings = "tnum",
+                    lineHeight = 1.em,
+                ),
+                maxLines = 1,
+                modifier = Modifier.interactive(clockPress).clickable(
+                    clockPress, null, onClickLabel = stringResource(R.string.open_clock), onClick = onOpenAlarms,
+                ).padding(horizontal = 9.dp),
+            )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Detail(status.date, stringResource(R.string.open_calendar), onClick = onOpenCalendar)
             status.battery?.let { level ->
                 val charging = if (status.charging) " ${stringResource(R.string.charging)}" else ""
                 Detail("$level%$charging", stringResource(R.string.open_battery), onClick = onOpenBattery) { BatteryGauge(level) }
             }
             status.nextAlarm?.let {
-                val description = stringResource(R.string.alarm_at, it)
-                Detail(it, stringResource(R.string.open_clock), Modifier.weight(1f, fill = false), description, onOpenAlarms) {
+                Detail(it, stringResource(R.string.open_clock), stringResource(R.string.alarm_at, it), onOpenAlarms) {
                     LineIcon(R.drawable.ic_alarm, null, Modifier.size(14.dp), palette.muted)
                 }
             }
@@ -195,32 +174,23 @@ fun StatusHeader(
     }
 }
 
-/** A round tool button. */
-@Composable
-private fun Modifier.roundKey(press: MutableInteractionSource): Modifier {
-    val palette = LocalPalette.current
-    return padding(1.dp).background(palette.surface, CircleShape).border(1.dp, palette.line, CircleShape)
-        .interactive(press, CircleShape)
-}
-
 @Composable
 private fun Detail(
     text: String,
     action: String,
-    modifier: Modifier = Modifier,
     description: String = text,
     onClick: () -> Unit,
     mark: (@Composable () -> Unit)? = null,
 ) {
     val press = remember { MutableInteractionSource() }
     Row(
-        modifier.interactive(press).clickable(press, null, onClickLabel = action, onClick = onClick)
-            .semantics { contentDescription = description }.padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.interactive(press).clickable(press, null, onClickLabel = action, onClick = onClick)
+            .semantics { contentDescription = description }.padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         mark?.invoke()
-        Label(text, Modifier.clearAndSetSemantics { }, color = LocalPalette.current.muted, weight = FontWeight.Medium, font = TechFont)
+        Label(text, Modifier.clearAndSetSemantics { }, color = LocalPalette.current.muted, size = 14.sp, weight = FontWeight.Medium, font = TechFont)
     }
 }
 

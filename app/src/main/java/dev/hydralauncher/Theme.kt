@@ -56,7 +56,7 @@ class Palette(
     val muted: Color,
     val line: Color,
     val soft: Color,
-    /** The slab under pinned apps, titles and main actions. It is dark in both themes, so use [DarkPalette] on it. */
+    /** The slab under main actions. It is dark in both themes, so use [DarkPalette] on it. */
     val dock: Color,
     val accent: Color = Color(0xFFFFFA00),
     val onAccent: Color = Color(0xFF191919),

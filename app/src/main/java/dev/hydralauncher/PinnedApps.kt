@@ -63,6 +63,7 @@ fun PinnedApps(
     val columns = fit.columns
     BoxWithConstraints(modifier) {
         val slot = Size(constraints.maxWidth / columns.toFloat(), with(LocalDensity.current) { fit.rowHeight.dp.toPx() })
+        val narrow = maxWidth / columns < NARROW
         val shown = drag?.let { apps.withMoved(it.key, slotAt(it.position, slot, columns)) } ?: apps
         Column(
             Modifier.pointerInput(slot, columns) {
@@ -115,7 +116,7 @@ fun PinnedApps(
                                 onLaunch = onLaunch,
                                 onMenu = onMenu,
                                 modifier = Modifier.weight(1f).then(lift),
-                                narrow = maxWidth / columns < NARROW,
+                                narrow = narrow,
                                 fresh = app.key in fresh,
                                 lifted = held != null,
                             )

@@ -71,8 +71,8 @@ fun LazyGridState.sectionsOnScreen(entries: List<ListEntry>, sections: List<Stri
 }
 
 /**
- * Every app by name, with its initial in front of the first one of each section. When [section] changes, its apps come to [finger], the height of the finger on the index.
- * While [sliding], the other sections step back. [onBrowse] tells that the user scrolls by hand from here on.
+ * Every app by name, with its initial in front of the first one of each section. When [section] changes, its apps
+ * come to [finger], the height of the finger on the index. While [sliding], the other sections step back. [onBrowse] tells that the user scrolls by hand from here on.
  */
 @Composable
 fun AppList(

@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = isDefaultHome || viewModel.isFiltering) { viewModel.reset() }
             ReportDrawnWhen { viewModel.loaded }
             HydraTheme(palette) {
-                HomeScreen(viewModel, widgets, actions, settingsFile, dark, isDefaultHome)
+                HomeScreen(viewModel, widgets, actions, settingsFile, isDefaultHome)
             }
         }
     }

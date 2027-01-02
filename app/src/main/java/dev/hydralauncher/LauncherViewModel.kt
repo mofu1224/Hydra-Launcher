@@ -63,6 +63,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     var query by mutableStateOf("")
         private set
+
+    /** Whether the full list is open instead of the pinned apps. */
+    var listing by mutableStateOf(false)
+        private set
+
+    /** The part of the list picked on the index; null once the user scrolls on from there. */
     var section by mutableStateOf<String?>(null)
         private set
     var sheet by mutableStateOf<Sheet?>(null)
@@ -75,7 +81,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         private set
 
     val loaded get() = installed != null
-    val isFiltering get() = query.isNotEmpty() || section != null || sheet != null
+    val isFiltering get() = query.isNotEmpty() || listing || sheet != null
 
     val visible by derivedStateOf { installed.orEmpty().filterNot { it.key in preferences.hidden } }
     val hidden by derivedStateOf { installed.orEmpty().filter { it.key in preferences.hidden } }
@@ -85,23 +91,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
     val sections by derivedStateOf { visible.map(AppEntry::section).distinct() }
 
-    /** Everything the app field shows when nothing narrows it. */
-    val unpinned by derivedStateOf {
-        pinned.mapTo(HashSet(), AppEntry::key).let { keys -> visible.filterNot { it.key in keys } }
-    }
-
-    /** What the app field shows: search results, one section, or every app that isn't pinned. */
-    val field by derivedStateOf {
+    /** The apps that match what was typed, best first. */
+    val results by derivedStateOf {
         val typed = SearchQuery(query)
-        val chosen = section
-        when {
-            !typed.isEmpty -> visible
-                .mapNotNull { app -> app.terms.rank(typed)?.let { it to app } }
-                .sortedWith(compareBy({ it.first }, { -(usage[it.second.key] ?: 0f) }))
-                .map { it.second }
-            chosen != null -> visible.filter { it.section == chosen }
-            else -> unpinned
-        }
+        if (typed.isEmpty) return@derivedStateOf emptyList()
+        visible
+            .mapNotNull { app -> app.terms.rank(typed)?.let { it to app } }
+            .sortedWith(compareBy({ it.first }, { -(usage[it.second.key] ?: 0f) }))
+            .map { it.second }
     }
 
     /** The result, if a sum was typed into the search box. */
@@ -155,17 +152,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (query.isEmpty()) usage = store.usage
         undo = null
         query = text
+        closeList()
+    }
+
+    /** Opens the full list, at [name] if given. */
+    fun openList(name: String? = null) {
+        listing = true
+        section = name
+        query = ""
+        undo = null
+    }
+
+    fun leaveSection() {
         section = null
     }
 
-    fun showSection(name: String?) {
-        section = name
-        query = ""
+    private fun closeList() {
+        listing = false
+        section = null
     }
 
     fun reset() {
         query = ""
-        section = null
+        closeList()
         sheet = null
         undo = null
         usage = store.usage
